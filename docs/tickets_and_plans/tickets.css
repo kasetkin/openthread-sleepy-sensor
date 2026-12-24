@@ -1,5 +1,6 @@
 /* Shared by every ticket, plan and template here, and by the ticket board (docs/agents/issue-tracker.md). */
 :root{
+  color-scheme:only light;  /* tickets are always light, by the owner's decision */
   --bg:#ECE8DE; --surface:#FBF9F3; --surface-2:#F3EFE4;
   --ink:#211C15; --muted:#6C6252;
   --border:rgba(33,28,21,0.14); --border-strong:rgba(33,28,21,0.28);
@@ -8,30 +9,6 @@
   --bad:#9B3E36; --bad-ink:#5C231E; --bad-bg:#F6E1DE;
   --warn-bg:#F3E7D2;
   --code-bg:#20241f0d;
-}
-@media (prefers-color-scheme: dark){
-  :root:not([data-theme="light"]){
-    color-scheme:dark;
-    --bg:#161310; --surface:#1F1B15; --surface-2:#25201A;
-    --ink:#EEE7D8; --muted:#A79A85;
-    --border:rgba(238,231,216,0.14); --border-strong:rgba(238,231,216,0.30);
-    --accent:#DDA25A; --accent-ink:#F1C68B;
-    --ok:#7FB09E; --ok-ink:#A9D2C2; --ok-bg:rgba(127,176,158,0.14);
-    --bad:#D98A80; --bad-ink:#EBB2AA; --bad-bg:rgba(217,138,128,0.14);
-    --warn-bg:rgba(221,162,90,0.14);
-    --code-bg:#00000030;
-  }
-}
-:root[data-theme="dark"]{
-  color-scheme:dark;
-  --bg:#161310; --surface:#1F1B15; --surface-2:#25201A;
-  --ink:#EEE7D8; --muted:#A79A85;
-  --border:rgba(238,231,216,0.14); --border-strong:rgba(238,231,216,0.30);
-  --accent:#DDA25A; --accent-ink:#F1C68B;
-  --ok:#7FB09E; --ok-ink:#A9D2C2; --ok-bg:rgba(127,176,158,0.14);
-  --bad:#D98A80; --bad-ink:#EBB2AA; --bad-bg:rgba(217,138,128,0.14);
-  --warn-bg:rgba(221,162,90,0.14);
-  --code-bg:#00000030;
 }
 
 *{box-sizing:border-box;}
