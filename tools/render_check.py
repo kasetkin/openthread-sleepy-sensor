@@ -10,7 +10,7 @@
 
     tools/render_check.py docs/tickets_and_plans/tool-0003_ticket_render_check.html
 
-Each page is opened at phone and desktop width, in light and dark mode. Problems are console
+Each page is opened at desktop width, in light and dark mode. Problems are console
 errors, uncaught exceptions, files that fail to load, a page that could not be checked, and a
 page wider than the window. Errors later than 0.5 s after loading are missed. Fonts from
 Google Fonts may fail to load: the pages then use local fonts.
@@ -41,7 +41,7 @@ INSTALL_COMMAND = (f"uvx --exclude-newer {NEWEST_RELEASE} --from playwright=={ve
                    "playwright install --with-deps --only-shell chromium")
 
 DEFAULT_OUTPUT = Path(__file__).resolve().parent.parent / "logs" / "render_check"
-WIDTHS = (390, 1280)
+WIDTH = 1280
 MODES = ("light", "dark")
 HEIGHT = 900
 LOAD_TIMEOUT_MS = 10_000
@@ -97,17 +97,16 @@ def check_page(context: BrowserContext, path: Path, screenshot: Path) -> list[st
     return problems
 
 
-def check_pages(pages: list[Path], output: Path, width: int, mode: str,
-                block_fonts: bool) -> dict[Path, list[str]]:
-    """The problems of every page in one width and mode."""
+def check_pages(pages: list[Path], output: Path, mode: str, block_fonts: bool) -> dict[Path, list[str]]:
+    """The problems of every page in one mode."""
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
-        context = browser.new_context(viewport={"width": width, "height": HEIGHT}, color_scheme=mode)
+        context = browser.new_context(viewport={"width": WIDTH, "height": HEIGHT}, color_scheme=mode)
         if block_fonts:
             # Fail at once, instead of holding up every page until the network times out
             for host in FONT_HOSTS:
                 context.route(f"https://{host}/**", lambda route: route.abort())
-        problems = {path: check_page(context, path, output / f"{path.stem}__{width}_{mode}.png")
+        problems = {path: check_page(context, path, output / f"{path.stem}__{mode}.png")
                     for path in pages}
         browser.close()
     return problems
@@ -131,11 +130,10 @@ def main() -> int:
     args.output.mkdir(parents=True, exist_ok=True)
     try:
         block_fonts = not fonts_reachable()
-        # One browser per combination, side by side: Playwright's sync API is bound to its thread
+        # One browser per mode, side by side: Playwright's sync API is bound to its thread
         with ThreadPoolExecutor() as pool:
-            runs = [(width, mode, pool.submit(check_pages, args.pages, args.output, width, mode, block_fonts))
-                    for width in WIDTHS for mode in MODES]
-        results = [(width, mode, run.result()) for width, mode, run in runs]
+            runs = {mode: pool.submit(check_pages, args.pages, args.output, mode, block_fonts) for mode in MODES}
+        results = {mode: run.result() for mode, run in runs.items()}
     except Error as error:
         if "Executable doesn't exist" not in error.message and "missing dependencies" not in error.message:
             raise
@@ -144,9 +142,9 @@ def main() -> int:
         return 2
     count = 0
     for path in args.pages:
-        for width, mode, problems in results:
+        for mode, problems in results.items():
             for problem in problems[path]:
-                print(f"PROBLEM {path} at {width} px, {mode}: {problem}")
+                print(f"PROBLEM {path}, {mode}: {problem}")
                 count += 1
     print(f"{len(args.pages)} page(s) checked, {count} problem(s), screenshots in {args.output}")
     return 1 if count else 0

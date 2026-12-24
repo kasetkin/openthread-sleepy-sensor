@@ -45,20 +45,19 @@ class RenderCheckTest(unittest.TestCase):
         if not list(BROWSERS.glob("chromium_headless_shell-*")):
             self.skipTest("the headless browser is not installed")
 
-    def test_clean_page_exits_0_and_saves_four_screenshots(self):
+    def test_clean_page_exits_0_and_saves_a_screenshot_per_mode(self):
         self.need_browser()
         result = self.run_script(self.write_page("clean.html"))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(
             sorted(path.name for path in self.shots.iterdir()),
-            ["clean__1280_dark.png", "clean__1280_light.png",
-             "clean__390_dark.png", "clean__390_light.png"])
+            ["clean__dark.png", "clean__light.png"])
         self.assertIn(str(self.shots), result.stdout)
 
-    def test_console_error_is_reported_by_page_width_and_mode(self):
+    def test_console_error_is_reported_by_page_and_mode(self):
         self.need_browser()
         script = """<script>
-            if (matchMedia("(prefers-color-scheme: dark)").matches && innerWidth < 500)
+            if (matchMedia("(prefers-color-scheme: dark)").matches)
                 console.error("broken in the dark");
             </script>"""
         result = self.run_script(self.write_page("clean.html"),
@@ -66,7 +65,7 @@ class RenderCheckTest(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         problems = [line for line in result.stdout.splitlines() if line.startswith("PROBLEM")]
         self.assertEqual(len(problems), 1, problems)
-        for part in ("faulty.html", "390", "dark", "broken in the dark"):
+        for part in ("faulty.html", "dark", "broken in the dark"):
             self.assertIn(part, problems[0])
 
     def test_uncaught_exception_is_reported(self):
@@ -90,7 +89,7 @@ class RenderCheckTest(unittest.TestCase):
             result = self.run_script(self.write_page("hangs.html", body=image),
                                      self.write_page("throws.html", body="<script>oops()</script>"))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertRegex(result.stdout, r"hangs\.html at 390 px, dark: .*could not be checked.*Timeout")
+        self.assertRegex(result.stdout, r"hangs\.html, dark: .*could not be checked.*Timeout")
         self.assertIn("oops is not defined", result.stdout)
         self.assertNotIn("Traceback", result.stderr)
 
@@ -106,13 +105,12 @@ class RenderCheckTest(unittest.TestCase):
 
     def test_horizontal_overflow_is_reported(self):
         self.need_browser()
-        page = self.write_page("wide.html", body="<div style=\"width: 600px\">Wide</div>")
+        page = self.write_page("wide.html", body="<div style=\"width: 2000px\">Wide</div>")
         result = self.run_script(page)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         problems = [line for line in result.stdout.splitlines() if line.startswith("PROBLEM")]
-        self.assertEqual(len(problems), 2, problems)  # light and dark, phone width only
+        self.assertEqual(len(problems), 2, problems)  # light and dark
         for line in problems:
-            self.assertIn("390", line)
             self.assertIn("too wide", line)
 
     def test_wide_table_that_scrolls_inside_its_own_box_is_fine(self):

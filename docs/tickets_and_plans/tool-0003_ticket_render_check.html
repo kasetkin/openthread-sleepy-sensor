@@ -64,6 +64,7 @@
       <tr><td class="id">D1</td><td>Is page rendering part of TOOL-2?</td><td>(a) part of it (b) its own ticket</td><td>(b), 2026-12-24.</td></tr>
       <tr><td class="id">D2</td><td>Which versions may be used?</td><td>&mdash;</td><td>2026-12-24: the rule in <a href="tool-0002_ticket_uv_ruff.html#decisions">TOOL-2 D1</a>.</td></tr>
       <tr><td class="id">D3</td><td>Do tickets and plans have a dark theme?</td><td>&mdash;</td><td>2026-12-24: no. "Always use light theme for tickets."</td></tr>
+      <tr><td class="id">D4</td><td>Is the phone width checked?</td><td>&mdash;</td><td>2026-12-24: no, only the desktop width. The owner never opens tickets on a phone. This replaces "both widths" in §1 and §6.</td></tr>
     </tbody>
   </table></div>
 
@@ -95,6 +96,7 @@
     <div><div class="when">2026-12-24</div>The owner wants tickets always light (D3): the dark theme is removed from <code>tickets.css</code>. The dark check stays, because the reports in <code>docs/</code> have a dark theme.</div>
     <div><div class="when">2026-12-24</div>Code review fixes: errors up to 0.5 s after loading are caught, a page that never finishes loading no longer stops the run, and the printed install command has the same release cutoff as the script (3a33d2b).</div>
     <div><div class="when">2026-12-24</div>Second code review: a page that redirects no longer stops the run, and the release cutoff is written only once (4ed7e58). Known limit: a page whose script loops forever just after loading still hangs the check. Closed by the owner.</div>
+    <div><div class="when">2026-12-24</div>After closing: the phone width is removed from the script (D4), so the 14 pages listed above need no fix.</div>
   </div>
 
   <footer>Related: <a href="tool-0002_ticket_uv_ruff.html">TOOL-2 ticket</a>, <a href="tool-0002_plan_uv_ruff.html">TOOL-2 plan</a>.</footer>
