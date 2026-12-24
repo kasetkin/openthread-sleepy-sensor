@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds and runs the reproducer with CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_AFTER_WAKEUP on and off.
-# Plan and campaign status: tickets_and_plans/plan_min_slp_sweep.html (local, not in git).
+# Plan and campaign status: docs/tickets_and_plans/fw-0007_plan_min_slp_sweep.html.
 #
 #   ./sweep.sh build [values...]   build build-sweep-<v> for each value (default: all)
 #   ./sweep.sh flash <v>           flash build-sweep-<v> over USB-Serial-JTAG; the board must already
@@ -10,7 +10,8 @@
 #   ./sweep.sh stop                stop the capture
 #
 # Values: "stock" (option off), "fix" (option on), or a MIN_SLP_MS value for an ESP-IDF revision
-# that still has that sub-option (removed in c67e414a1c). Environment overrides: JTAG, UART.
+# that still has that sub-option (removed in c67e414a1c). Environment overrides: JTAG, UART,
+# SWEEP_IDF_PATH (default: esp-idf/ at the repo root), SWEEP_IDF_TOOLS_PATH.
 # The active-window lengths are k_busy_ms in main/rtc_slow_cal_repro.c.
 # Each build has its own sdkconfig inside its build directory; the project's sdkconfig is not used.
 set -euo pipefail
@@ -20,11 +21,21 @@ ALL_VALUES="stock fix"
 JTAG="${JTAG:-/dev/ttyACM0}"
 UART="${UART:-/dev/ttyUSB0}"
 
+# Not named IDF_PATH and IDF_TOOLS_PATH: the container sets those for the sensor firmware's ESP-IDF.
+SWEEP_IDF_PATH="${SWEEP_IDF_PATH:-$HERE/../../esp-idf}"
+SWEEP_IDF_TOOLS_PATH="${SWEEP_IDF_TOOLS_PATH:-/workspaces/.espressif-master}"
+
 idf_env() {
-    export IDF_PATH=/workspaces/esp-idf
-    export IDF_TOOLS_PATH=/workspaces/.espressif-master
-    # The container's default points at the IDF v6.0 Python env, which fails on master.
-    export IDF_PYTHON_ENV_PATH=/workspaces/.espressif-master/python_env/idf6.2_py3.12_env
+    [ -f "$SWEEP_IDF_PATH/export.sh" ] \
+        || { echo "no ESP-IDF at $SWEEP_IDF_PATH: clone it there or set SWEEP_IDF_PATH"; exit 1; }
+    IDF_PATH="$(cd "$SWEEP_IDF_PATH" && pwd)"
+    export IDF_PATH
+    export IDF_TOOLS_PATH="$SWEEP_IDF_TOOLS_PATH"
+    # The container's value points at the IDF v6.0 Python env, which fails on master. Unset, ESP-IDF
+    # finds the one for its own version in IDF_TOOLS_PATH.
+    unset IDF_PYTHON_ENV_PATH
+    [ -d "$IDF_TOOLS_PATH/python_env" ] \
+        || { echo "no ESP-IDF tools in $IDF_TOOLS_PATH: run env -u IDF_PYTHON_ENV_PATH IDF_TOOLS_PATH=$IDF_TOOLS_PATH $IDF_PATH/install.sh esp32c6"; exit 1; }
     # shellcheck disable=SC1091
     . "$IDF_PATH/export.sh" > /dev/null
 }
