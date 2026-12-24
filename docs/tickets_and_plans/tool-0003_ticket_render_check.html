@@ -15,7 +15,7 @@
   <p class="lede">The tickets, plans and reports in <code>docs/</code> are HTML, and they are handed over without anyone having seen them rendered. A small script would open each page in a headless browser and report layout and console problems. Split out of <a href="tool-0002_ticket_uv_ruff.html">TOOL-2</a> §4.</p>
 
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">implemented 2026-12-24; the owner closes it</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">implemented 2026-12-24 (1957186, c51479b); the owner closes it</span></span></div>
     <div class="field"><span class="k">Triage</span><span class="v mono">enhancement, ready-for-agent</span></div>
     <div class="field"><span class="k">Priority</span><span class="v">Low</span></div>
     <div class="field"><span class="k">Type</span><span class="v">Tooling</span></div>
@@ -93,6 +93,7 @@
     <div><div class="when">2026-12-24</div>Implemented as <code>tools/render_check.py</code>, with tests in <code>tools/test_render_check.py</code>. Playwright 1.66.1 is still the newest version D2 allows. The script header also has a release cutoff date, because <code>pyee</code>, which Playwright needs, had a release one day old. The check without internet access was simulated, by making the font servers unreachable.</div>
     <div><div class="when">2026-12-24</div>All pages checked. No console errors, and nothing is too wide on the desktop. At 390 px, 14 pages are wider than the window: FW-1 ticket (290 px), FW-2 plan (280), FW-3 plan (287) and ticket (28), FW-4 ticket (385), FW-5 plan (245) and ticket (196), FW-6 ticket (105), FW-7 busy-pattern plan (350), sweep plan (70), upstream plan (84) and ticket (112), TOOL-1 ticket (104), TOOL-2 plan (318). Not fixed: out of scope here.</div>
     <div><div class="when">2026-12-24</div>The owner wants tickets always light (D3): the dark theme is removed from <code>tickets.css</code>. The dark check stays, because the reports in <code>docs/</code> have a dark theme.</div>
+    <div><div class="when">2026-12-24</div>Code review fixes: errors up to 0.5 s after loading are caught, a page that never finishes loading no longer stops the run, and the printed install command has the same release cutoff as the script.</div>
   </div>
 
   <footer>Related: <a href="tool-0002_ticket_uv_ruff.html">TOOL-2 ticket</a>, <a href="tool-0002_plan_uv_ruff.html">TOOL-2 plan</a>.</footer>

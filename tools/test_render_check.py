@@ -8,6 +8,7 @@ library. They are skipped where uv or the headless browser is not installed.
 """
 import os
 import shutil
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -74,6 +75,24 @@ class RenderCheckTest(unittest.TestCase):
         result = self.run_script(page)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("went wrong", result.stdout)
+
+    def test_error_shortly_after_loading_is_reported(self):
+        self.need_browser()
+        script = "<script>setTimeout(() => console.error('too late'), 300)</script>"
+        result = self.run_script(self.write_page("late.html", body=script))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("too late", result.stdout)
+
+    def test_page_that_never_finishes_loading_does_not_stop_the_others(self):
+        self.need_browser()
+        with socket.create_server(("127.0.0.1", 0)) as silent:  # accepts, but never answers
+            image = f'<img src="http://127.0.0.1:{silent.getsockname()[1]}/x.png">'
+            result = self.run_script(self.write_page("hangs.html", body=image),
+                                     self.write_page("throws.html", body="<script>oops()</script>"))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertRegex(result.stdout, r"hangs\.html at 390 px, dark: .*did not finish loading")
+        self.assertIn("oops is not defined", result.stdout)
+        self.assertNotIn("Traceback", result.stderr)
 
     def test_horizontal_overflow_is_reported(self):
         self.need_browser()

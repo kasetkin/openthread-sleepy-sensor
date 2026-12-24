@@ -11,8 +11,9 @@
     tools/render_check.py docs/tickets_and_plans/tool-0003_ticket_render_check.html
 
 Each page is opened at phone and desktop width, in light and dark mode. Problems are console
-errors, uncaught exceptions, files that fail to load, and a page wider than the window. Fonts
-from Google Fonts may fail to load: the pages then use local fonts.
+errors, uncaught exceptions, files that fail to load, a page that never finishes loading, and a
+page wider than the window. Errors later than 0.5 s after loading are missed. Fonts from
+Google Fonts may fail to load: the pages then use local fonts.
 
 Exit code: 0 no problems, 1 problems found, 2 the pages could not be checked.
 
@@ -28,11 +29,11 @@ from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from playwright.sync_api import BrowserContext, ConsoleMessage, Error, sync_playwright
+from playwright.sync_api import BrowserContext, ConsoleMessage, Error, TimeoutError, sync_playwright
 
-# Same date as exclude-newer above. It keeps out releases younger than 5 days, also of the
+# Same time as exclude-newer above. It keeps out releases younger than 5 days, also of the
 # packages Playwright depends on (ticket TOOL-2, D1). Move both when changing the version.
-NEWEST_RELEASE = "2026-12-19"
+NEWEST_RELEASE = "2026-12-19T00:00:00Z"
 INSTALL_COMMAND = (f"uvx --exclude-newer {NEWEST_RELEASE} --from playwright=={version('playwright')} "
                    "playwright install --with-deps --only-shell chromium")
 
@@ -40,6 +41,8 @@ DEFAULT_OUTPUT = Path(__file__).resolve().parent.parent / "logs" / "render_check
 WIDTHS = (390, 1280)
 MODES = ("light", "dark")
 HEIGHT = 900
+LOAD_TIMEOUT_MS = 10_000
+SCRIPT_WAIT_MS = 500
 FONT_HOSTS = ("fonts.googleapis.com", "fonts.gstatic.com")
 
 # Pixels the page is wider than the window. Boxes that scroll on their own don't count.
@@ -76,8 +79,14 @@ def check_page(context: BrowserContext, path: Path, screenshot: Path) -> list[st
     page = context.new_page()
     page.on("console", on_console)
     page.on("pageerror", lambda error: problems.append(f"uncaught exception: {error}"))
-    page.goto(path.resolve().as_uri())
+    try:
+        page.goto(path.resolve().as_uri(), timeout=LOAD_TIMEOUT_MS)
+    except TimeoutError:
+        page.close()
+        return [*problems, f"page did not finish loading in {LOAD_TIMEOUT_MS // 1000} s, no screenshot"]
     page.evaluate("document.fonts.ready.then(() => null)")
+    if page.evaluate("document.scripts.length"):
+        page.wait_for_timeout(SCRIPT_WAIT_MS)  # for errors and layout changes just after loading
     overflow = page.evaluate(OVERFLOW_JS)
     if overflow > 0:
         problems.append(f"page is {overflow} px too wide")
