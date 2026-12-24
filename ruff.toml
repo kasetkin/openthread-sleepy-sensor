@@ -1,0 +1,6 @@
+line-length = 100
+target-version = "py312"
+
+[per-file-target-version]
+# Shared upstream; its header promises Python 3.10
+"tools/rtc_slow_cal_repro/clock_drift.py" = "py310"
