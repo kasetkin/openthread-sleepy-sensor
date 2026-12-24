@@ -90,7 +90,17 @@ class RenderCheckTest(unittest.TestCase):
             result = self.run_script(self.write_page("hangs.html", body=image),
                                      self.write_page("throws.html", body="<script>oops()</script>"))
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertRegex(result.stdout, r"hangs\.html at 390 px, dark: .*did not finish loading")
+        self.assertRegex(result.stdout, r"hangs\.html at 390 px, dark: .*could not be checked.*Timeout")
+        self.assertIn("oops is not defined", result.stdout)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_page_that_redirects_does_not_stop_the_others(self):
+        self.need_browser()
+        redirect = '<meta http-equiv="refresh" content="0;url=clean.html"><script></script>'
+        self.write_page("clean.html")
+        result = self.run_script(self.write_page("redirects.html", head=redirect),
+                                 self.write_page("throws.html", body="<script>oops()</script>"))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("oops is not defined", result.stdout)
         self.assertNotIn("Traceback", result.stderr)
 
@@ -129,7 +139,7 @@ class RenderCheckTest(unittest.TestCase):
         result = self.run_script(self.write_page("clean.html"),
                                  PLAYWRIGHT_BROWSERS_PATH=str(self.folder / "no-browsers"))
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
-        self.assertRegex(result.stderr, r"uvx .*--from playwright==[\d.]+ playwright install "
+        self.assertRegex(result.stderr, r"uvx --exclude-newer 2\d{3}-\S+Z --from playwright==[\d.]+ playwright install "
                                         r"--with-deps --only-shell chromium")
         self.assertNotIn("Traceback", result.stderr)
 

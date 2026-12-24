@@ -11,7 +11,7 @@
     tools/render_check.py docs/tickets_and_plans/tool-0003_ticket_render_check.html
 
 Each page is opened at phone and desktop width, in light and dark mode. Problems are console
-errors, uncaught exceptions, files that fail to load, a page that never finishes loading, and a
+errors, uncaught exceptions, files that fail to load, a page that could not be checked, and a
 page wider than the window. Errors later than 0.5 s after loading are missed. Fonts from
 Google Fonts may fail to load: the pages then use local fonts.
 
@@ -22,6 +22,7 @@ installs it; that lasts until the next container rebuild.
 """
 
 import argparse
+import re
 import socket
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -29,11 +30,13 @@ from importlib.metadata import version
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from playwright.sync_api import BrowserContext, ConsoleMessage, Error, TimeoutError, sync_playwright
+from playwright.sync_api import BrowserContext, ConsoleMessage, Error, sync_playwright
 
-# Same time as exclude-newer above. It keeps out releases younger than 5 days, also of the
-# packages Playwright depends on (ticket TOOL-2, D1). Move both when changing the version.
-NEWEST_RELEASE = "2026-12-19T00:00:00Z"
+# exclude-newer in the header keeps out releases younger than 5 days, also of the packages
+# Playwright depends on (ticket TOOL-2, D1). Move it when changing the version. The install
+# command uses the same date.
+NEWEST_RELEASE = re.search(r'^# exclude-newer = "(.+)"$',
+                           Path(__file__).read_text(encoding="utf-8"), re.MULTILINE)[1]
 INSTALL_COMMAND = (f"uvx --exclude-newer {NEWEST_RELEASE} --from playwright=={version('playwright')} "
                    "playwright install --with-deps --only-shell chromium")
 
@@ -81,16 +84,15 @@ def check_page(context: BrowserContext, path: Path, screenshot: Path) -> list[st
     page.on("pageerror", lambda error: problems.append(f"uncaught exception: {error}"))
     try:
         page.goto(path.resolve().as_uri(), timeout=LOAD_TIMEOUT_MS)
-    except TimeoutError:
-        page.close()
-        return [*problems, f"page did not finish loading in {LOAD_TIMEOUT_MS // 1000} s, no screenshot"]
-    page.evaluate("document.fonts.ready.then(() => null)")
-    if page.evaluate("document.scripts.length"):
-        page.wait_for_timeout(SCRIPT_WAIT_MS)  # for errors and layout changes just after loading
-    overflow = page.evaluate(OVERFLOW_JS)
-    if overflow > 0:
-        problems.append(f"page is {overflow} px too wide")
-    page.screenshot(path=screenshot, full_page=True)
+        page.evaluate("document.fonts.ready.then(() => null)")
+        if page.evaluate("document.scripts.length"):
+            page.wait_for_timeout(SCRIPT_WAIT_MS)  # for errors and layout changes just after loading
+        overflow = page.evaluate(OVERFLOW_JS)
+        if overflow > 0:
+            problems.append(f"page is {overflow} px too wide")
+        page.screenshot(path=screenshot, full_page=True)
+    except Error as error:  # such as a page that never finishes loading, or that redirects
+        problems.append(f"page could not be checked: {error.message.splitlines()[0]}")
     page.close()
     return problems
 

@@ -37,7 +37,7 @@
   <ul>
     <li><strong>Tool:</strong> Playwright with Chromium's <code>chrome-headless-shell</code> build, about 100 MB plus a few apt libraries.</li>
     <li><strong>Version:</strong> 1.66.1 (released 2026-12-18) is the newest that met the owner's rule on 2026-12-24. OSV and Playwright's GitHub advisories list nothing for it. Repeat the check when implementing.</li>
-    <li><strong>Browser install:</strong> on first use, not in <code>setup.sh</code>, which would repeat the download at every rebuild for an occasional check: <code>uvx --from playwright==&lt;pin&gt; playwright install --with-deps --only-shell chromium</code>. The browser stays until the next rebuild.</li>
+    <li><strong>Browser install:</strong> on first use, not in <code>setup.sh</code>, which would repeat the download at every rebuild for an occasional check: <code>uvx --exclude-newer &lt;date&gt; --from playwright==&lt;pin&gt; playwright install --with-deps --only-shell chromium</code>. The browser stays until the next rebuild.</li>
     <li><strong>One pin:</strong> each Playwright release expects its own browser build, so the script and the install command must use the same version.</li>
     <li><strong>Fonts:</strong> the pages load IBM Plex from Google Fonts. Offline, they fall back to local fonts, which is enough to check the layout. A failed font download must not count as a problem.</li>
     <li><strong>Rejected:</strong> Ubuntu 24.04's <code>chromium</code> package is a snap, which doesn't run in the container. <code>wkhtmltoimage</code> has no CSS grid support. WeasyPrint targets print and runs no JavaScript.</li>
