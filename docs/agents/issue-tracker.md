@@ -15,7 +15,8 @@ One HTML file per ticket, and one per plan. The ticket is also the spec, and the
 - **Activity**: dated entries, oldest first. Append; don't rewrite.
 - **Attachments**, such as text to paste into GitHub, are `<id>_note_<slug>.md`.
 - **Commits** start with the ticket and phase: `FW-6 P2: ...`. `/code-review` uses this to find the spec.
-- **Styles** live in `tickets.css`. No inline `<style>`.
+- **Styles** live in `tickets.css`. No inline `<style>`. Tickets and plans are always light: no dark theme.
+- **Rendering**: after writing or restyling a page, run `tools/render_check.py <page>.html`. It opens the page at phone and desktop width, in light and dark mode, and reports errors and pages that are too wide. Look at the screenshots too: it prints their folder. If the browser is missing, it prints the install command.
 - **Migrated tickets** (FW-1 to FW-7, TOOL-1 and TOOL-2) predate the templates. Keep their section layout.
 
 ## Private data

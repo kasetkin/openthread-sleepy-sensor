@@ -12,10 +12,10 @@
 <main>
   <div class="eyebrow">Ticket TOOL-3 · openthread-sleepy-sensor · HTML docs</div>
   <h1>Check how the HTML docs render, with a headless browser</h1>
-  <p class="lede">The tickets, plans and reports in <code>docs/</code> are HTML, and they are handed over without anyone having seen them rendered. A small script would open each page in a headless browser and report layout and console problems. Split out of <a href="tool-0002_ticket_uv_ruff.html">TOOL-2</a> §4; not implemented.</p>
+  <p class="lede">The tickets, plans and reports in <code>docs/</code> are HTML, and they are handed over without anyone having seen them rendered. A small script would open each page in a headless browser and report layout and console problems. Split out of <a href="tool-0002_ticket_uv_ruff.html">TOOL-2</a> §4.</p>
 
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">written 2026-12-24; not planned, not implemented</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">implemented 2026-12-24; the owner closes it</span></span></div>
     <div class="field"><span class="k">Triage</span><span class="v mono">enhancement, ready-for-agent</span></div>
     <div class="field"><span class="k">Priority</span><span class="v">Low</span></div>
     <div class="field"><span class="k">Type</span><span class="v">Tooling</span></div>
@@ -63,19 +63,20 @@
     <tbody>
       <tr><td class="id">D1</td><td>Is page rendering part of TOOL-2?</td><td>(a) part of it (b) its own ticket</td><td>(b), 2026-12-24.</td></tr>
       <tr><td class="id">D2</td><td>Which versions may be used?</td><td>&mdash;</td><td>2026-12-24: the rule in <a href="tool-0002_ticket_uv_ruff.html#decisions">TOOL-2 D1</a>.</td></tr>
+      <tr><td class="id">D3</td><td>Do tickets and plans have a dark theme?</td><td>&mdash;</td><td>2026-12-24: no. "Always use light theme for tickets."</td></tr>
     </tbody>
   </table></div>
 
   <h2>6. Scope and acceptance</h2>
   <ul class="checks">
-    <li><span class="box"></span><span>One command checks one or more pages at both widths and in both colour modes, and prints where the screenshots are.</span></li>
-    <li><span class="box"></span><span>A page with a console error or horizontal overflow is reported by name, width and mode, and the exit code is not 0. A test page with each fault shows this.</span></li>
-    <li><span class="box"></span><span>A clean page exits 0, also without internet access.</span></li>
-    <li><span class="box"></span><span>Without the browser, the script prints the install command instead of a stack trace.</span></li>
-    <li><span class="box"></span><span>The Playwright version is pinned in the script header and follows D2.</span></li>
-    <li><span class="box"></span><span>Every ticket and plan in <code>docs/tickets_and_plans/</code> is checked once, and the problems found are listed in Activity.</span></li>
-    <li><span class="box"></span><span><code>ruff check .</code> passes with the config from TOOL-2, if that is in place.</span></li>
-    <li><span class="box"></span><span><code>docs/agents/issue-tracker.md</code> says how to check a page.</span></li>
+    <li><span class="box done"></span><span>One command checks one or more pages at both widths and in both colour modes, and prints where the screenshots are.</span></li>
+    <li><span class="box done"></span><span>A page with a console error or horizontal overflow is reported by name, width and mode, and the exit code is not 0. A test page with each fault shows this.</span></li>
+    <li><span class="box done"></span><span>A clean page exits 0, also without internet access.</span></li>
+    <li><span class="box done"></span><span>Without the browser, the script prints the install command instead of a stack trace.</span></li>
+    <li><span class="box done"></span><span>The Playwright version is pinned in the script header and follows D2.</span></li>
+    <li><span class="box done"></span><span>Every ticket and plan in <code>docs/tickets_and_plans/</code> is checked once, and the problems found are listed in Activity.</span></li>
+    <li><span class="box done"></span><span><code>ruff check .</code> passes with the config from TOOL-2, if that is in place.</span></li>
+    <li><span class="box done"></span><span><code>docs/agents/issue-tracker.md</code> says how to check a page.</span></li>
   </ul>
 
   <h2>Out of scope</h2>
@@ -89,6 +90,9 @@
   <div class="log">
     <div><div class="when">2026-12-24</div>Ticket written from TOOL-2 §4 at <code>5f4b520</code>, at the owner's request. Not planned, not implemented.</div>
     <div><div class="when">2026-12-24</div>The owner's minimum release age is now 5 days, so the version is 1.66.1.</div>
+    <div><div class="when">2026-12-24</div>Implemented as <code>tools/render_check.py</code>, with tests in <code>tools/test_render_check.py</code>. Playwright 1.66.1 is still the newest version D2 allows. The script header also has a release cutoff date, because <code>pyee</code>, which Playwright needs, had a release one day old. The check without internet access was simulated, by making the font servers unreachable.</div>
+    <div><div class="when">2026-12-24</div>All pages checked. No console errors, and nothing is too wide on the desktop. At 390 px, 14 pages are wider than the window: FW-1 ticket (290 px), FW-2 plan (280), FW-3 plan (287) and ticket (28), FW-4 ticket (385), FW-5 plan (245) and ticket (196), FW-6 ticket (105), FW-7 busy-pattern plan (350), sweep plan (70), upstream plan (84) and ticket (112), TOOL-1 ticket (104), TOOL-2 plan (318). Not fixed: out of scope here.</div>
+    <div><div class="when">2026-12-24</div>The owner wants tickets always light (D3): the dark theme is removed from <code>tickets.css</code>. The dark check stays, because the reports in <code>docs/</code> have a dark theme.</div>
   </div>
 
   <footer>Related: <a href="tool-0002_ticket_uv_ruff.html">TOOL-2 ticket</a>, <a href="tool-0002_plan_uv_ruff.html">TOOL-2 plan</a>.</footer>
