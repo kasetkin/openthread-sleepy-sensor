@@ -1,0 +1,290 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Drop CSL, merge feat/csl</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tickets.css">
+</head>
+<body class="legacy">
+<div class="page">
+
+<header>
+  <div class="eyebrow">Ticket FW-1 · openthread-sleepy-sensor firmware</div>
+  <h1>Drop Thread CSL and merge <span class="mono" style="font-size:0.8em">feat/csl</span> into <span class="mono" style="font-size:0.8em">main</span></h1>
+  <p class="lede">Remove every piece of CSL from the firmware, including the parts already on <code>main</code>. Keep the light-sleep clock fix and all other non-CSL work from the branch. Soak it on the reverted border-router stick, then merge.</p>
+  <div class="fields">
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Closed</span> <span class="tag">2026-09-27, merge commit 968e712</span></span></div>
+  </div>
+  <div class="facts">
+    <span class="chip closed">DONE · closed 2026-09-27</span>
+    <span class="chip">Removal commit 627dbf6</span>
+    <span class="chip">Merge commit 968e712 on main, pushed</span>
+    <span class="chip">Planned and closed 2026-09-27</span>
+  </div>
+  <nav class="toc" aria-label="Contents">
+    <a href="#why">1 · Why</a>
+    <a href="#shape">2 · Why this approach</a>
+    <a href="#keep">3 · What stays</a>
+    <a href="#changes">4 · Change list</a>
+    <a href="#steps">5 · Execution steps</a>
+    <a href="#rollback">6 · Rollback</a>
+    <a href="#memory">7 · Memory notes</a>
+  </nav>
+</header>
+
+<section id="why">
+  <h2><span class="n">1</span>Why CSL goes</h2>
+  <p>On 2026-09-27 the owner decided to drop CSL (Coordinated Sampled Listening, Thread 1.2) from the project <strong>completely</strong>, rather than keep the code and default it off. Three reasons:</p>
+  <div class="reasons">
+    <div class="reason">
+      <h3>ESP-IDF's CSL is broken</h3>
+      <p>On IDF v6.0.2, and on every later branch surveyed on 09-21, a CSL receiver needed four workarounds just to work:</p>
+      <ul style="font-size:0.9rem;color:var(--muted)">
+        <li>PART A: the driver arms windows that have already expired (backport of esp-idf d60495d8)</li>
+        <li>PART B: <code>receive()</code> after <code>receive_at()</code> leaves the radio deaf</li>
+        <li>PART C: OpenThread's CSL-mode <code>SubMac::Sleep()</code> never sleeps the radio (#13472, in no IDF pin)</li>
+        <li>window flag tracked across sleep and transmit (4b5e852)</li>
+      </ul>
+      <p>Two driver defects remain even with those workarounds: an armed window holds the PM lock (TZ-1613), and <code>sleep()</code> aborts a frame or ACK in progress (OT #13504).</p>
+    </div>
+    <div class="reason">
+      <h3>The router's stick firmware hangs</h3>
+      <p>The SONOFF Dongle Plus MG24 ran a self-built SL-OpenThread RCP. The owner calls it 2.5.5; memory last recorded 2.5.3.0, flashed 09-19. Every capture showed 1–5 "radio tx timeout" hangs per hour, all with CSL on.</p>
+      <p>On 09-26 one hang never recovered. The RCP stopped answering, the OTBR add-on crash-looped 10 times and stopped, and the stick had to be replugged.</p>
+      <p><strong>The stick goes back to official 2.4.x</strong> (<code>…stable_2.4.4_460800.gbl</code>).</p>
+    </div>
+    <div class="reason">
+      <h3>It can't save power here</h3>
+      <p>The 70 s data polls keep running with CSL on, so every CSL window is extra.</p>
+      <p>The period is capped at 10.49 s (a uint16 count of 160 µs).</p>
+      <p>Everything the device receives is fetched when it publishes, so faster downlink buys nothing.</p>
+      <p>The only measured benefit: MQTT connect 1047 → 549 ms, at 500 ms only.</p>
+    </div>
+  </div>
+
+  <figure>
+    <div class="eyebrow" style="color:var(--muted)">HP core awake time per 300 s cycle</div>
+    <div class="chart" role="img" aria-label="Awake time per 300 second cycle: no CSL 0.9 seconds; CSL 2 s period with the fix 7 seconds, range 5.2 to 9; CSL 500 ms 12.5 seconds, range 11.5 to 14; CSL 10 s period before the fix about 20 seconds, range 3 to 40.">
+      <div class="row">
+        <div class="lbl">No CSL<small>baseline</small></div>
+        <div class="track"><div class="bar base" style="width:2.25%"></div></div>
+        <div class="val">0.9 s</div>
+      </div>
+      <div class="row">
+        <div class="lbl">CSL, 2 s period<small>with the 4b5e852 fix</small></div>
+        <div class="track"><div class="bar" style="width:17.5%"></div><div class="range" style="left:13%;width:9.5%"></div></div>
+        <div class="val">~7 s</div>
+      </div>
+      <div class="row">
+        <div class="lbl">CSL, 500 ms period<small>before the fix</small></div>
+        <div class="track"><div class="bar" style="width:31.25%"></div><div class="range" style="left:28.75%;width:6.25%"></div></div>
+        <div class="val">~12.5 s</div>
+      </div>
+      <div class="row">
+        <div class="lbl">CSL, 10 s period<small>before the fix</small></div>
+        <div class="track"><div class="bar bad" style="width:50%"></div><div class="range" style="left:7.5%;width:92.5%"></div></div>
+        <div class="val">~20 s</div>
+      </div>
+      <div class="axis"><span></span><div class="ticks"><span>0</span><span>10</span><span>20</span><span>30</span><span>40 s</span></div><span></span></div>
+    </div>
+    <figcaption>Bars show the typical value and whiskers the observed range. Sources: 09-24 UART capture (500 ms), 09-27 UART capture (2 s), the owner's 10 s observations, and the no-CSL baseline from HA history. At its cheapest, CSL still keeps the core awake several times longer than no CSL.</figcaption>
+  </figure>
+</section>
+
+<section id="shape">
+  <h2><span class="n">2</span>Why this approach</h2>
+  <div class="twocol">
+    <div><h3>Remove the code, don't just switch it off</h3><p class="muted">Code that stays needs its linker wraps re-checked on every ESP-IDF upgrade. <code>CONFIG_OPENTHREAD_CSL_ENABLE</code> also costs flash, and the app partition has only 3 % free (<code>0x1e0820</code> of <code>0x1f0000</code>).</p></div>
+    <div><h3>Also remove what's already on main</h3><p class="muted"><code>main</code> builds the CSL receiver in and publishes a read-only "CSL status" entity. With CSL gone that entity says nothing, and the Kconfig option and the entity have to go together.</p></div>
+    <div><h3>One removal commit, then <code>--no-ff</code></h3><p class="muted"><code>feat/csl</code> is already pushed, so no squash and no rebase. Its commit messages record the CSL investigation and the clock fix, and the merge keeps them in <code>main</code>'s history. The removal shows up as one reviewable commit.</p></div>
+    <div><h3>Soak before merging</h3><p class="muted">No long run of this firmware has ever been done with CSL off. The same soak is the CSL-off control that the RCP-hang question was waiting for, now on the 2.4.x stick.</p></div>
+  </div>
+
+  <figure class="diagram" aria-label="Branch plan: main at fb4c69d; feat/csl has 25 commits of CSL work and the clock fix, then a removal commit and a soak, then merges into main with --no-ff.">
+    <svg viewBox="0 0 760 170" role="img">
+      <line x1="30" y1="40" x2="700" y2="40" stroke-width="3" style="stroke:var(--faint)"></line>
+      <circle cx="80" cy="40" r="8" style="fill:var(--faint)"></circle>
+      <text x="80" y="20" text-anchor="middle" class="strong">fb4c69d</text>
+      <text x="30" y="64">main</text>
+      <path d="M80 40 C 110 40, 110 120, 150 120" fill="none" stroke-width="3" style="stroke:var(--accent)"></path>
+      <line x1="150" y1="120" x2="600" y2="120" stroke-width="3" style="stroke:var(--accent)"></line>
+      <text x="150" y="150">feat/csl</text>
+      <rect x="190" y="110" width="210" height="20" rx="4" stroke-width="1.5" style="fill:var(--surface);stroke:var(--accent)"></rect>
+      <text x="295" y="124" text-anchor="middle" class="strong">25 commits: CSL + clock fix</text>
+      <circle cx="430" cy="120" r="8" style="fill:var(--accent)"></circle>
+      <text x="430" y="150" text-anchor="middle">ef15b21</text>
+      <circle cx="520" cy="120" r="9" stroke-width="3" style="fill:var(--surface);stroke:var(--remove)"></circle>
+      <text x="520" y="100" text-anchor="middle" class="strong">Remove CSL</text>
+      <text x="520" y="150" text-anchor="middle">+ build, soak</text>
+      <path d="M520 120 C 580 120, 590 40, 640 40" fill="none" stroke-width="3" stroke-dasharray="6 4" style="stroke:var(--accent)"></path>
+      <circle cx="640" cy="40" r="10" stroke-width="3" style="fill:var(--surface);stroke:var(--ink)"></circle>
+      <text x="640" y="20" text-anchor="middle" class="strong">merge --no-ff</text>
+      <text x="700" y="64" text-anchor="end">main</text>
+    </svg>
+    <figcaption>Nothing lands on <code>main</code> until the removal commit has been built and soaked. <code>main</code> has no commits that <code>feat/csl</code> lacks, so the merge is clean.</figcaption>
+  </figure>
+</section>
+
+<section id="keep">
+  <h2><span class="n">3</span>What stays</h2>
+  <p>Non-CSL work on <code>feat/csl</code> that merges unchanged:</p>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>Feature</th><th>Commits</th><th>Files</th></tr></thead>
+      <tbody>
+        <tr><td>RTC_SLOW cold-calibration clock fix, <code>rtc_clk_cal</code> wrap, status line</td><td class="mono">11692f7 … 1ebf382</td><td><div class="files"><code>main/rtc_clock_fix.{cpp,h}</code><code>main/main.cpp</code> (startup)<code>main/CMakeLists.txt</code> (the wrap)</div></td></tr>
+        <tr><td>Die temperature reader (used by the clock fix)</td><td class="mono">7f004a9, 8ba4e65</td><td><div class="files"><code>main/die_temp.{cpp,h}</code><code>esp_driver_tsens</code><code>sdkconfig</code> Temperature Sensor block</div></td></tr>
+        <tr><td><code>cfg/rtc_cal_samples</code> and <code>cfg/rtc_cal_period_sec</code> settings: HA entities, saved overrides, YAML keys, docs</td><td class="mono">e50fa97</td><td><div class="files"><code>main/runtime_config.{cpp,h}</code><code>main/mqtt_sender.cpp</code><code>device_config.yaml(.example)</code><code>README.md</code></div></td></tr>
+        <tr><td>Values already in effect are no longer re-applied or echoed (hardware-verified 09-24)</td><td class="mono">b7583f2</td><td><div class="files"><code>main/runtime_config.cpp</code><code>README.md</code></div></td></tr>
+        <tr><td>9 diagnostic entities dropped, with HA discovery retired (hardware-verified 09-24)</td><td class="mono">4880334</td><td><div class="files"><code>main/mqtt_sender.cpp</code><code>README.md</code></div></td></tr>
+        <tr><td><code>paho-mqtt</code> installed in the devcontainer (for <code>tools/ota_push.py</code>)</td><td class="mono">8440677</td><td><div class="files"><code>.devcontainer/setup.sh</code></div></td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="muted">Already handled: PM profiling (<code>CONFIG_PM_PROFILING</code>, <code>esp_pm_dump_locks</code>) was reverted in 8440677, and <code>sdkconfig</code> has it off.</p>
+</section>
+
+<section id="changes">
+  <h2><span class="n">4</span>Full change list</h2>
+  <div class="legend">
+    <span><span class="tag remove">remove · branch</span> CSL work added on feat/csl</span>
+    <span><span class="tag main">remove · main</span> already on main (confirmed)</span>
+    <span><span class="tag leave">leave</span> no change</span>
+    <span><span class="tag keep">keep · decided</span> decided, no change</span>
+  </div>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>#</th><th>Type</th><th>Where</th><th>Change</th></tr></thead>
+      <tbody>
+        <tr><td class="num">1</td><td><span class="tag remove">remove · branch</span></td><td><code>main/net/ieee802154_rx_at_fix.{cpp,h}</code></td><td><strong>Delete both files</strong>: the PART A/B/C driver and OpenThread workarounds and their counters.</td></tr>
+        <tr><td class="num">2</td><td><span class="tag remove">remove · branch</span></td><td><code>main/CMakeLists.txt</code></td><td>Remove <code>net/ieee802154_rx_at_fix.cpp</code> from <code>srcs</code>. Remove the whole radio <code>--wrap</code> block with its comment: 7 wraps, 5 on <code>esp_ieee802154_*</code> and 2 on OpenThread C++ symbols. Remove <code>ieee802154</code> from <code>PRIV_REQUIRES</code>. <strong>Keep</strong> <code>--wrap=rtc_clk_cal</code> and <code>esp_driver_tsens</code>.</td></tr>
+        <tr><td class="num">3</td><td><span class="tag remove">remove · branch</span></td><td><code>main/net/openthread_link.cpp</code></td><td>Remove <code>CslState</code>, the <code>s_csl_*</code> statics, <code>csl_period_ms_to_us()</code>, <code>set_csl_period_us()</code>, <code>log_csl_diag()</code>, <code>note_cycle_result()</code>, and the <code>hp_awake_stats.h</code> and <code>ieee802154_rx_at_fix.h</code> includes. In <code>makeThreadLink()</code>, remove the period setup and log and <code>link.noteCycleResult</code>. In the comment on the OTA download's fast polling, drop the aside "and its CSL scheduling".</td></tr>
+        <tr><td class="num">4</td><td><span class="tag remove">remove · branch</span></td><td><code>main/net/network_link.h</code>, <code>wifi_link.cpp</code></td><td>Remove <code>NetworkLink::noteCycleResult</code> and <code>NetworkLinkConfig::csl_period_ms</code>, plus the Wi-Fi no-op.</td></tr>
+        <tr><td class="num">5</td><td><span class="tag remove">remove · branch</span></td><td><code>main/sensorstask.{h,cpp}</code></td><td>Remove the <code>NoteCycleResult</code> type, its setter, <code>m_noteCycleResult</code>, and its 3 call sites. <strong>Keep</strong> the <code>runtime_config_tx_power_note_cycle_result()</code> calls beside them; the TX-power trial depends on them.</td></tr>
+        <tr><td class="num">6</td><td><span class="tag remove">remove · branch</span></td><td><code>main/main.cpp</code></td><td>Remove the <code>.csl_period_ms = …</code> initializer, the <code>configureNoteCycleResult(...)</code> call, and their comments.</td></tr>
+        <tr><td class="num">7</td><td><span class="tag remove">remove · branch</span></td><td><code>main/hp_awake_stats.{h,cpp}</code></td><td>Restore <code>main</code>'s version with <code>git checkout main -- main/hp_awake_stats.h main/hp_awake_stats.cpp</code>. The sleep-count and longest-sleep tracking was used only by <code>log_csl_diag()</code>.</td></tr>
+        <tr><td class="num">8</td><td><span class="tag remove">remove · branch</span></td><td><code>device_config.yaml</code>, <code>.example</code></td><td>Remove <code>csl_period_ms: "2000"</code> and the whole <code>csl_period_ms</code> section of the example. Keep <code>rtc_cal_samples</code> and <code>rtc_cal_period_sec</code>.</td></tr>
+        <tr><td class="num">9</td><td><span class="tag remove">remove · branch</span></td><td><code>sdkconfig.defaults</code></td><td>Remove the <code>CONFIG_OPENTHREAD_CSL_ACCURACY=50</code> block with its comment.</td></tr>
+        <tr><td class="num">10</td><td><span class="tag remove">remove · branch</span></td><td><code>main/rtc_clock_fix.h</code></td><td>Reword the two comments that use CSL windows as their example. Mention the radio turning on after the wake, and lwIP's ~1 s timers and the data polls. The fix doesn't depend on CSL.</td></tr>
+        <tr><td class="num">11</td><td><span class="tag leave">leave</span></td><td><code>tools/ha_history.py</code></td><td>Its comment names <code>csl_status</code> as an example non-numeric entity. Old HA exports still contain it, so the comment stays accurate.</td></tr>
+        <tr><td class="num">12</td><td><span class="tag main">remove · main</span></td><td><code>sdkconfig.defaults</code>, <code>sdkconfig</code></td><td>Turn off <code>CONFIG_OPENTHREAD_CSL_ENABLE</code>. Edit <strong>both</strong> files: once <code>sdkconfig</code> exists it wins over the defaults. Set <code># CONFIG_OPENTHREAD_CSL_ENABLE is not set</code> and let the build drop the <code>CSL_ACCURACY</code>/<code>_UNCERTAIN</code> lines. The timing options stay on, because <code>CONFIG_OPENTHREAD_LINK_METRICS=y</code> also selects them, and uplink-RSSI probing needs Link Metrics.</td></tr>
+        <tr><td class="num">13</td><td><span class="tag main">remove · main</span></td><td><code>network_link.h</code>, <code>openthread_link.cpp</code>, <code>wifi_link.cpp</code>, <code>mqtt_sender.{h,cpp}</code></td><td>
+          <p><strong>Remove the HA "CSL status" entity</strong>, together with item 12: with the receiver compiled out, <code>otLinkIsCslSupported()</code> is no longer available.</p>
+          <ul>
+            <li>Remove <code>cslStatus</code> from the link interface, <code>cslStatus()</code> with its long comment, and <code>cslStatusUnavailable()</code>.</li>
+            <li>Remove <code>MQTT_MAX_CSL_STATUS_LEN</code>.</li>
+            <li>Drop <code>"csl"</code> from <code>STATE_DIAG_SUFFIX_FMT</code> and its call (about 18 bytes less per state message).</li>
+            <li><code>DISC_DIAG</code> goes from 3 entries to 2 (Boot count, Reset reason). Fix the ack counts and comments that say "triplet" or "three", and the length and buffer-size sums.</li>
+            <li>Add <code>retire_old_csl_status_discovery()</code> next to the existing <code>retire_old_*</code> helpers. It publishes an empty retained discovery payload, so HA deletes the entity instead of showing it as unavailable.</li>
+          </ul>
+        </td></tr>
+        <tr><td class="num">14</td><td><span class="tag keep">keep · decided</span></td><td><code>.devcontainer/devcontainer.json</code></td><td>8440677 un-commented <code>--device=/dev/ttyACM0</code> and <code>--device=/dev/ttyUSB0</code>. <strong>Decision: keep both active.</strong> With them active, docker won't start the container when either device is missing.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <div class="note"><strong>Decided 2026-09-27:</strong> items 12 and 13 yes, done in <code>627dbf6</code>. Item 14: keep both <code>--device</code> lines active; the branch already has them, so nothing changes.</div>
+</section>
+
+<section id="steps">
+  <h2><span class="n">5</span>Execution steps</h2>
+  <div class="note done"><strong>Closed 2026-09-27:</strong> <code>feat/csl</code> merged into <code>main</code> as <code>968e712</code> (<code>--no-ff</code>), and <code>main</code> is pushed. The merged tree is byte-identical to <code>627dbf6</code>, the commit that was built, flashed and soaked, so the rebuild on <code>main</code> would produce the same image. Main has no CSL code left, and <code>sdkconfig</code> has <code># CONFIG_OPENTHREAD_CSL_ENABLE is not set</code>. One deviation from the plan: the border-router stick stayed on the self-built 2.5.x firmware instead of going back to 2.4.x (step 6). That decision now lives outside this ticket.</div>
+  <div class="note"><strong>Done 2026-09-27, steps 1–5:</strong> removal commit <code>627dbf6</code> on <code>feat/csl</code>, not pushed. The image went from <code>0x1e0820</code> to <code>0x1de5b0</code> with no warnings. The ELF has no radio wraps and no <code>otLinkSetCslPeriod</code>, and <code>__wrap_rtc_clk_cal</code> is still present. Two things look like leftovers but are expected. <code>sdkconfig</code> keeps the "CSL Configurations" menu, because ESP-IDF's Kconfig doesn't make it depend on <code>CSL_ENABLE</code>. OpenThread keeps a few parent-side CSL symbols (<code>CslTxScheduler</code>, <code>CslAccuracy</code> in parent selection, and the port's <code>otPlatRadioGetCsl*</code> stubs); they're compiled in regardless and never run on a sleepy child.</div>
+  <div class="note warn"><strong>2026-09-27 ~15:42 UTC, step 7 started:</strong> <code>627dbf6</code> is flashed. <strong>Step 6 changed:</strong> the stick stays on the self-built 2.5.x firmware as a trial, and it's kept if it works now that CSL is gone; otherwise it goes back to 2.4.x. First 11.5 min (<code>logs/2026-09-27__removed_csl__*</code>): 3/3 publishes delivered, 0 RCP hangs, first normal cycle awake 1.15 s / RX 271 ms. That is too short to judge the stick; keep soaking (at least ~3 h, ideally a day).</div>
+  <div class="note"><strong>Soak result, 15:42–16:57 UTC (75 min):</strong> 16/16 publishes delivered, no reboots, 0 TX retries. Steady-state awake time 874–1040 ms (median ~909 ms), RX 230–370 ms, TX ~70 ms, the same as before CSL. HA no longer shows "CSL status". <code>rtc-fix</code>: 0 rejected, 0 restarts. <strong>Stick:</strong> no "radio tx timeout" hangs, but one RCP crash with <code>Extended Reset info: 0x401 (HV)</code>, the same code as the fatal 09-26 crash, while the router was sending a broadcast MLE Advertisement. It recovered on the first attempt and the device didn't notice. The device no longer uses CSL at all, so this crash is a bug in the 2.5.x firmware itself, not something CSL provokes.</div>
+  <p class="progress"><span id="progress">0 of 9 done</span> · ticks are remembered in this browser only · <button class="reset" id="reset" type="button">Clear ticks</button></p>
+  <ol class="steps">
+    <li class="step" data-done="627dbf6"><input type="checkbox" id="s1" checked disabled><div data-done="Done 2026-09-27 · commit 627dbf6"><label for="s1">Before touching code</label><ul><li>Confirm items 12–13 and decide item 14.</li><li><code>git switch feat/csl</code>, and check with <code>git status</code> that no stray edits are around.</li></ul></div></li>
+    <li class="step" data-done="627dbf6"><input type="checkbox" id="s2" checked disabled><div data-done="Done 2026-09-27 · commit 627dbf6"><label for="s2">Make the removal commit on feat/csl</label><ul><li>Items 1–10, plus 12–13 if confirmed, plus 14 as decided.</li><li>The commit message says <em>why</em> (section 1), not only what.</li></ul></div></li>
+    <li class="step" data-done="627dbf6"><input type="checkbox" id="s3" checked disabled><div data-done="Done 2026-09-27 · commit 627dbf6"><label for="s3">Build</label><pre>. $IDF_PATH/export.sh
+python3 $IDF_PATH/tools/idf.py build</pre></div></li>
+    <li class="step" data-done="627dbf6"><input type="checkbox" id="s4" checked disabled><div data-done="Done 2026-09-27 · commit 627dbf6"><label for="s4">Check the build</label><ul>
+      <li>No new warnings, and the image is <strong>smaller</strong> than <code>0x1e0820</code> (the last build of <code>ef15b21</code>).</li>
+      <li>No radio wraps or CSL calls are left. This should print nothing:<pre>riscv32-esp-elf-nm build/openthread-sleepy-sensor.elf \
+  | grep -E "__wrap_esp_ieee802154|__wrap__ZN2ot|otLinkSetCslPeriod"</pre></li>
+      <li>The clock fix is still wired: <code>… | grep __wrap_rtc_clk_cal</code> still prints the symbol.</li>
+      <li><code>grep -rn -i csl main/ sdkconfig.defaults device_config.yaml*</code> finds nothing if items 12–13 were done, otherwise only the <code>cslStatus</code> pieces. <code>sdkconfig</code> has no <code>CONFIG_OPENTHREAD_CSL_*=</code> lines.</li>
+    </ul></div></li>
+    <li class="step" data-done="627dbf6"><input type="checkbox" id="s5" checked disabled><div data-done="Done 2026-09-27 · commit 627dbf6"><label for="s5">Commit, don't push</label><p class="muted">The "commit when deploy-ready" rule: commit once it builds and before flashing.</p></div></li>
+    <li class="step" data-done="skipped"><input type="checkbox" id="s6" checked disabled><div data-done="Skipped · stick kept on 2.5.x as a trial"><label for="s6">Get the stick onto official 2.4.x first</label><p class="muted">Check with <code>ot-ctl rcp version</code> in the OTBR add-on that the stick runs 2.4.x and the network is up, so the soak measures the final combination.</p></div></li>
+    <li class="step" data-done="627dbf6"><input type="checkbox" id="s7" checked disabled><div data-done="Done 2026-09-27 · 75 min on the 2.5.x stick, 16/16 publishes"><label for="s7">Flash and soak, ideally about a day</label><ul>
+      <li>Flash over USB with <code>flash_and_monitor.py</code>, or by OTA once you've checked the OTA downgrade trap: no stale staged manifest and no install flag (see <code>project_ota_fail_csl_analysis.md</code>).</li>
+      <li>HA: "CSL status" disappears; every other entity is still there.</li>
+      <li>UART: no <code>CSL</code> lines. The <code>rtc-fix: status</code> line appears every <code>rtc_cal_period_sec</code> with 0 rejected and 0 restarts.</li>
+      <li>Awake time per 300 s cycle back near <strong>~0.9 s</strong> (<code>aw</code> in the state message); radio RX back near ~0.25 s per cycle.</li>
+      <li>Count publish failures and RCP hangs on the 2.4.x stick, with an OTBR log (<code>ot-ctl log level 4</code>) for part of the soak. This is the CSL-off control: if the hangs disappear, CSL or the 2.5.x firmware was provoking them.</li>
+      <li>Optional: re-measure the clock against the router from MQTT SYN timestamps. It was only ever verified with CSL on. No change is expected, because lwIP's ~1 s wakes keep the calibration fresh.</li>
+    </ul></div></li>
+    <li class="step" data-done="968e712"><input type="checkbox" id="s8" checked disabled><div data-done="Done 2026-09-27 · merge commit 968e712, pushed"><label for="s8">Merge</label><pre>git switch main
+git merge --no-ff feat/csl</pre><p class="muted">Expect a clean merge. Rebuild once on <code>main</code>. Push only when you decide to. Keep or delete <code>feat/csl</code> afterwards; once merged, both the local and origin copies are contained in <code>main</code>.</p></div></li>
+    <li class="step" data-done="968e712"><input type="checkbox" id="s9" checked disabled><div data-done="Done 2026-09-27 · memory updated, ticket closed"><label for="s9">Afterwards</label><ul><li>Memory: mark Part 2 of <code>project_feat_csl_merge_plan.md</code> done, with the merge commit, and add the merge and soak results to <code>project_csl_dropped.md</code>.</li><li>Set this ticket's status to DONE, with the commit IDs.</li></ul></div></li>
+  </ol>
+</section>
+
+<section id="rollback">
+  <h2><span class="n">6</span>Rollback</h2>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>When</th><th>How</th></tr></thead>
+      <tbody>
+        <tr><td>Before the merge</td><td><code>git reset --hard ef15b21</code> on <code>feat/csl</code> drops the removal commit.</td></tr>
+        <tr><td>After the merge, before pushing</td><td><code>git reset --hard fb4c69d</code> on <code>main</code>.</td></tr>
+        <tr><td>Firmware</td><td>Reflash the previous image. <code>ef15b21</code> still has CSL at 2 s in <code>device_config.yaml</code>, so set <code>csl_period_ms: "0"</code> before rebuilding it as a fallback.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="memory">
+  <h2><span class="n">7</span>Memory notes behind this ticket</h2>
+  <p class="muted">Claude's project memory, outside the repo, in <code>/root/.claude/projects/-workspaces-openthread-sleepy-sensor/memory/</code>.</p>
+  <div class="refs">
+    <div class="ref"><code>project_csl_dropped.md</code><span>The decision itself, as recorded on 2026-09-27.</span></div>
+    <div class="ref"><code>project_csl_integration.md</code><span>The whole CSL investigation: driver bugs, PARTs A/B/C, power numbers, the 10 s stale-flag analysis, the 2 s run with the fix, and the RCP hang analysis.</span></div>
+    <div class="ref"><code>project_feat_csl_merge_plan.md</code><span>The 2026-09-24 merge plan this ticket replaces. Part 1 (the ha-log-metrics merge) is done; Part 2 became this ticket.</span></div>
+    <div class="ref"><code>hardware_c6_clock_fast_in_light_sleep.md</code><span>The clock fix being kept: why it exists (RTC_SLOW calibrated on a warm die, ~+830 ppm fast), how it was verified (−26 ± 3 ppm against the router, from MQTT SYN timestamps, not CSL), and why it's frozen as final.</span></div>
+    <div class="ref"><code>hardware_radio_mode_change_near_attach.md</code><span>The general hazard class the CSL attempts belonged to.</span></div>
+    <div class="ref"><code>project_ota_fail_csl_analysis.md</code><span>The OTA downgrade trap to check before flashing by OTA.</span></div>
+    <div class="ref"><code>feedback_commit_when_deploy_ready.md</code><span>Commit as soon as a firmware change builds and is about to be deployed.</span></div>
+  </div>
+  <p class="muted">Logs referenced: <code>logs/2026-09-26__otbr_fails.log</code> (the unrecoverable RCP hang) and <code>logs/2026-09-26__csl_2s__uart.log</code> (the 2 s run with the fix; despite the file name, recorded on 09-27).</p>
+</section>
+
+</div>
+
+<script>
+(function () {
+  var KEY = "drop-csl-merge-steps";
+  var boxes = Array.prototype.slice.call(document.querySelectorAll(".step > input[type=checkbox]"));
+  var progress = document.getElementById("progress");
+  var state = {};
+  try { state = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { state = {}; }
+  function render() {
+    var done = 0;
+    boxes.forEach(function (b) {
+      b.closest(".step").classList.toggle("done", b.checked);
+      if (b.checked) done++;
+    });
+    progress.textContent = done + " of " + boxes.length + " done";
+  }
+  function save() {
+    boxes.forEach(function (b) { if (!fixed(b)) state[b.id] = b.checked; });
+    try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+  }
+  function fixed(b) { return b.closest(".step").hasAttribute("data-done"); }
+  boxes.forEach(function (b) {
+    if (fixed(b)) return;
+    b.checked = !!state[b.id];
+    b.addEventListener("change", function () { save(); render(); });
+  });
+  document.getElementById("reset").addEventListener("click", function () {
+    boxes.forEach(function (b) { if (!fixed(b)) b.checked = false; });
+    save(); render();
+  });
+  render();
+})();
+</script>
+</body>
+</html>

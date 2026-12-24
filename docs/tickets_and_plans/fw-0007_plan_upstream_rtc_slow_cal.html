@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RC_SLOW Upstream Plan</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tickets.css">
+</head>
+<body class="legacy">
+<div class="page">
+<header>
+  <div class="eyebrow">Plan FW-7 · ESP-IDF upstream contribution</div>
+  <h1>Plan: calibrate RC_SLOW after wake-up, upstream</h1>
+  <p class="lede">How to turn <code>main/rtc_clock_fix.cpp</code> into an ESP-IDF fix: what the upstream patch looks like, where each piece of code lives while we develop it, and in which order to measure, report and send it. Ticket: <a href="fw-0007_ticket_upstream_rtc_slow_cal.html"><code>fw-0007_ticket_upstream_rtc_slow_cal.html</code></a>.</p>
+  <div class="facts">
+    <span class="chip open">PLAN · awaiting go-ahead</span>
+    <span class="chip">Created 2026-10-13</span>
+    <span class="chip">Upstream base: esp-idf master @ ab95e70748</span>
+    <span class="chip plan">Decisions needed: §5</span>
+  </div>
+  <nav class="toc" aria-label="Contents">
+    <a href="#patch">1 · The upstream patch</a>
+    <a href="#drop">2 · What we drop from our fix</a>
+    <a href="#where">3 · Where the code lives</a>
+    <a href="#repro">4 · The reproducer</a>
+    <a href="#decide">5 · Decisions</a>
+    <a href="#steps">6 · Steps</a>
+    <a href="#risks">7 · Risks</a>
+    <a href="#issue">8 · Draft issue text</a>
+  </nav>
+</header>
+
+<section id="patch">
+  <h2><span class="n">1</span>The upstream patch</h2>
+  <p>Same idea as ours, moved inside <code>components/esp_hw_support/sleep_modes.c</code>. Take the RTC_SLOW reading right after a long-enough light sleep, while the die is still at its sleep temperature. Use it at the next sleep entry instead of measuring the warm die. About 20–30 lines of C, plus Kconfig and docs.</p>
+<pre>// Kconfig (components/esp_pm), next to PM_LIGHTSLEEP_RTC_OSC_CAL_INTERVAL
+config PM_LIGHTSLEEP_RTC_OSC_CAL_AFTER_WAKEUP
+    bool "Calibrate the internal RTC slow clock after light-sleep wake-up"
+    default n
+    depends on PM_ENABLE
+    help: the die is warm at sleep entry and the RC speeds up as it cools, so a
+          calibration taken there makes the RTC/esp_timer run fast. ...
+
+// sleep_modes.c
++#if CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_AFTER_WAKEUP
++// RTC_SLOW period measured right after the last light sleep of at least
++// RTC_CAL_AFTER_WAKEUP_MIN_SLEEP_US, while the die was still at its sleep
++// temperature. 0 until the first one.
++static uint32_t s_rtc_clk_cal_period_after_wakeup = 0;
++#endif
+
+ sleep_low_power_clock_calibration(bool is_dslp)   // master :778, #else branch :796
+     if ((s_lightsleep_cnt % CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_INTERVAL == 0) || is_dslp) {
+-        s_config.rtc_clk_cal_period = rtc_clk_cal(CLK_CAL_RTC_SLOW, RTC_CLK_SRC_CAL_CYCLES);
++        uint32_t period = 0;
++#if CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_AFTER_WAKEUP
++        if (!is_dslp) {
++            period = s_rtc_clk_cal_period_after_wakeup;
++        }
++#endif
++        if (period == 0) {
++            period = rtc_clk_cal(CLK_CAL_RTC_SLOW, RTC_CLK_SRC_CAL_CYCLES);
++        }
++        s_config.rtc_clk_cal_period = period;
+         esp_clk_slowclk_cal_set(s_config.rtc_clk_cal_period);
+     }
+
+ esp_light_sleep_start()   // master :1740, right after esp_timer is advanced by rtc_time_diff
++#if CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_AFTER_WAKEUP
++        if (s_light_sleep_wakeup &amp;&amp; rtc_time_diff &gt;= RTC_CAL_AFTER_WAKEUP_MIN_SLEEP_US) {
++            s_rtc_clk_cal_period_after_wakeup = rtc_clk_cal(CLK_CAL_RTC_SLOW, RTC_CLK_SRC_CAL_CYCLES);
++        }
++#endif</pre>
+  <ul>
+    <li><strong>Default off.</strong> It is a behaviour change in the sleep path of every chip. Off by default is much easier for Espressif to accept; they can flip the default later.</li>
+    <li><strong>The value is kept, not consumed.</strong> After a short sleep, or a long stretch awake, the last cold reading is still a better estimate of the sleeping die than a warm one. Only the very first sleeps after boot fall back to the entry measurement. That is what our ring did too: 13 of 144,137 sleeps.</li>
+    <li><strong>Same cost, at a different moment.</strong> Ten cycles at about 136 kHz is about 74 µs, now added to wake latency instead of entry. Our exit callback paid the same. With <code>CAL_INTERVAL &gt; 1</code>, the reading after wake-up can follow the same schedule so that it doesn't run every wake. The exact counter arithmetic is settled while implementing.</li>
+    <li><strong>Deep sleep is untouched</strong> (the <code>is_dslp</code> path). The <code>XTAL32K</code> and S2 branches are untouched too.</li>
+    <li><strong><code>RTC_CAL_AFTER_WAKEUP_MIN_SLEEP_US</code></strong>: a 50 ms constant, our <code>COLD_MIN_SLEEP_US</code>. It could become a Kconfig int if reviewers want it.</li>
+    <li><strong>Out of scope:</strong> RC_FAST (<code>fast_clk_cal_period</code>) probably has the same warm-die bias, but we never measured it. Mention it in the issue, and don't patch it.</li>
+  </ul>
+</section>
+
+<section id="drop">
+  <h2><span class="n">2</span>What we drop from our fix, and why</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Ours</th><th>Upstream</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>Link-time <code>--wrap</code>, matched on <code>(RTC_SLOW, 10)</code></td><td class="ok">A direct change at the call site</td><td>The wrap was only a way to patch ESP-IDF from outside.</td></tr>
+      <tr><td>Ring of 8 readings, mean</td><td class="ok">One reading</td><td>A moving average preserves the sum of its inputs: 4.372 ms with 1 reading against 4.262 ms with 32, over 70 s. It only smooths jitter (σ ≈ 920 ppm per reading), which matters for scheduled radio windows, not for timekeeping. If reviewers ask, averaging can be a follow-up.</td></tr>
+      <tr><td>Reject a reading >20,000 ppm from the mean; restart after 8 rejections</td><td class="ok">Dropped</td><td>0 rejected out of 133,529.</td></tr>
+      <tr><td>Exit callback in <code>esp_pm</code></td><td class="ok">In <code>esp_light_sleep_start()</code></td><td>That also covers apps that call <code>esp_light_sleep_start()</code> manually, without automatic PM.</td></tr>
+      <tr><td><code>cfg/rtc_cal_samples</code>, <code>cfg/rtc_cal_period_sec</code>, status task, die temperature</td><td class="ok">Dropped</td><td>App-specific diagnostics.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="where">
+  <h2><span class="n">3</span>Where the code lives</h2>
+  <p>There are three different pieces of code, and each has a natural home:</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Piece</th><th>Home</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td><strong>The ESP-IDF patch</strong></td><td>A <strong>GitHub fork of espressif/esp-idf</strong> under your account, cloned as a sibling directory, e.g. <code>/workspaces/esp-idf-fork</code>, with <code>upstream</code> = espressif.<br>Branch <code>fix/rtc-slow-cal-after-wakeup</code> off <code>master</code>: the PR.<br>Branch <code>backport/v6.0.2-rtc-slow-cal</code> off <code>v6.0.2</code>: a cherry-pick for running our firmware. Local only, never pushed as a PR.</td><td>A PR to esp-idf can only come from a fork. The v6.0.2 backport lets this firmware build against the patch unchanged: <code>IDF_PATH=/workspaces/esp-idf-fork</code>.</td></tr>
+      <tr><td><strong>The reproducer</strong> (a bare light-sleep app plus a host fit script)</td><td><strong>This repo</strong>, <code>tools/rtc_slow_cal_repro/</code>: a standalone ESP-IDF project, not part of the firmware build. Developed on branch <code>feat/rtc-cal-repro</code>, merged to main.</td><td>It is IDF-version-agnostic: the same app builds with stock v6.0.2 (<code>/opt/esp/idf</code>), stock master and the patched fork, which is exactly the comparison we need. It also stays useful for us: we re-measure after every IDF upgrade. And because this repo is public, the issue can link to it.</td></tr>
+      <tr><td><strong>The clock-rate fit</strong> (device timestamps against host time)</td><td><strong>This repo</strong>, <code>tools/clock_rate_fit.py</code> (uv + ruff). The reproducer's host side uses it too.</td><td>It also fits our firmware's UART log, for step 1. The 2026-09-22 scratch scripts (<code>rtc2/*.py</code>) lived in a session scratchpad and are gone.</td></tr>
+      <tr><td><strong>An upstream test</strong> (optional, in the PR)</td><td>The fork, <code>components/esp_pm/test_apps/esp_pm/</code>, next to <code>test_pm_tickless_idle.c</code>, plus <code>pytest_esp_pm.py</code>.</td><td>Espressif likes tests with fixes. A slimmed copy of the reproducer, where pytest compares device time with host time for about 2 min. Offer it in the PR; don't block on it.</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Rejected options</h3>
+  <ul>
+    <li><strong>esp-idf as a git submodule of this repo.</strong>
+      <ul>
+        <li>About 1–2 GB with its own submodules.</li>
+        <li>It would pin a fork commit into a public firmware repo, so everyone who clones the repo inherits it.</li>
+        <li>The firmware doesn't need it: the container already has IDF at <code>/opt/esp/idf</code>, and switching <code>IDF_PATH</code> gives the same effect without touching the repo.</li>
+        <li>The PR still needs a fork anyway.</li>
+      </ul></li>
+    <li><strong>The patch on a branch of this repo.</strong> Its history is unrelated to esp-idf's, so it can't become a PR, and the diff would have to be carried over by hand.</li>
+    <li><strong>Patching <code>/opt/esp/idf</code> in place.</strong> It is the shared toolchain IDF. Changes there are invisible to git and break the "stock v6.0.2" baseline.</li>
+  </ul>
+  <div class="note warn"><strong>Toolchain for master:</strong> master may need newer tools than the v6.0.2 in the container. Install them into a separate <code>IDF_TOOLS_PATH</code> (e.g. <code>/workspaces/.espressif-master</code>, with <code>./install.sh esp32c6</code> from the fork), so that <code>/opt/esp</code> and its Python env stay untouched. The v6.0.2 backport branch uses the existing tools.</div>
+</section>
+
+<section id="repro">
+  <h2><span class="n">4</span>The reproducer</h2>
+  <ul>
+    <li><strong>Device:</strong> <code>esp_pm_configure(light_sleep_enable=true)</code> with RTC_SLOW on the internal RC. A task wakes every 1 s, busy-loops a configurable time (default 30 ms, which warms the die like a radio burst), and every 10 s prints <code>esp_timer_get_time()</code>. Everything else idles. Optional Kconfig switch: the same patch logic inside the app via its own wrap, so that one IDF can run both A and B.</li>
+    <li><strong>Output over UART0</strong> through the USB-UART adapter used for UART captures. USB-Serial-JTAG drops out in light sleep, which is the lesson from earlier captures.</li>
+    <li><strong>Host:</strong> <code>clock_rate_fit.py</code> timestamps each line on arrival (an NTP-synced PC), fits device time against host time, and prints ppm ± error, per window and overall. For 30 min at 10 s per line, serial jitter of about 1 ms gives sub-ppm precision.</li>
+    <li><strong>Expected:</strong> stock ESP-IDF fast by hundreds of ppm, growing with the busy time; patched within roughly ±60 ppm. That is two configs × two busy times on the C6.</li>
+    <li><strong>Only public, generic content:</strong> no Wi-Fi, no Thread, no secrets.</li>
+  </ul>
+</section>
+
+<section id="decide">
+  <h2><span class="n">5</span>Decisions needed</h2>
+  <ol>
+    <li><span class="tag decide">decide</span> <strong>Code placement as in §3:</strong> the fork as a sibling clone, and the reproducer plus fit tool in this repo. The alternative is to keep the reproducer only in the fork, but then it can't be reused here or linked before a PR exists.</li>
+    <li><span class="tag decide">decide</span> <strong>Issue first, PR after feedback</strong> (recommended), or the issue and PR together.</li>
+    <li><span class="tag decide">decide</span> <strong>The GitHub account for the fork, issue and PR.</strong> Your account is the natural choice. The Contributor Agreement is signed by that account.</li>
+    <li><span class="tag decide">decide</span> <strong>Kconfig default off</strong> (recommended) or on.</li>
+    <li><span class="tag decide">decide</span> <strong>Include the optional CI test</strong> (§3) in the PR, or offer it in a comment.</li>
+  </ol>
+</section>
+
+<section id="steps">
+  <h2><span class="n">6</span>Steps</h2>
+  <ol>
+    <li><span class="tag keep">done 2026-10-13</span> <em>Merged into the reproducer as <code>tools/rtc_slow_cal_repro/clock_drift.py</code> (<code>log</code> + <code>fit</code>, tested on synthetic data and a pty).</em> <strong><code>tools/clock_rate_fit.py</code></strong> (uv + ruff, with tests like the other tools): input is a line-timestamped UART capture or the OTBR/HA anchors; output is ppm ± SE per window.</li>
+    <li><span class="tag leave">skipped (user, 2026-10-13: too heavy, not usable for the PR)</span> <strong>Current numbers on our firmware, without CSL.</strong> No reflash: alternate <code>cfg/rtc_cal_samples</code> 8 → 0 → 8 → 0, about 6 h each, and fit each window against HA/OTBR anchors. Expected: much less than +700 ppm (fewer, longer sleeps), but still clearly positive with 0. If the effect turns out small at our cadence, the reproducer's controlled busy time carries the issue.</li>
+    <li><span class="tag decide">built, not run</span> <em>Commit 918222e on <code>feat/rtc-cal-repro</code>; builds against v6.0.2 and master; objdump confirms the sleep path calls <code>__wrap_rtc_clk_cal</code> on both. Needs flashing (it replaces the sensor firmware on the board) and a capture.</em> <strong>Reproducer</strong>, <code>tools/rtc_slow_cal_repro/</code> on <code>feat/rtc-cal-repro</code>. Build and run it on stock v6.0.2 at 2 busy times, 30 min each.</li>
+    <li><span class="tag decide">partly done</span> <em>Upstream cloned to <code>/workspaces/esp-idf</code> (remote <code>upstream</code>, master @ ab95e70748, submodules pinned, tree clean). Master tools in <code>/workspaces/.espressif-master</code> (GCC 16.1, own <code>idf6.2_py3.12_env</code>; <code>/opt/esp</code> untouched). Build: <code>env -i HOME=$HOME TERM=dumb PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin IDF_TOOLS_PATH=/workspaces/.espressif-master bash -c '. /workspaces/esp-idf/export.sh &amp;&amp; idf.py -B build-master build'</code>. Missing: your GitHub fork, added as remote <code>origin</code>.</em> <strong>The fork:</strong> you fork espressif/esp-idf on GitHub. Clone it (blobless, then <code>git submodule update --init --recursive --depth 1</code>), install the master tools into a separate <code>IDF_TOOLS_PATH</code>, and run the reproducer on stock master to confirm the bug there.</li>
+    <li><span class="tag leave">todo</span> <strong>File the issue</strong> on espressif/esp-idf, using the §8 draft plus the step 2–4 numbers and a link to the reproducer. Wait for the IDFGH triage answer.</li>
+    <li><span class="tag leave">todo</span> <strong>Patch</strong> on <code>fix/rtc-slow-cal-after-wakeup</code>:
+      <ul>
+        <li>a commit like <code>fix(esp_hw_support): calibrate RC_SLOW after light-sleep wakeup</code>, plus the Kconfig help and a line in the low-power-mode docs</li>
+        <li>ESP-IDF's pre-commit hook and style guide</li>
+        <li>the reproducer on patched master</li>
+      </ul></li>
+    <li><span class="tag leave">todo</span> <strong>A long run with real firmware:</strong> cherry-pick onto <code>backport/v6.0.2-rtc-slow-cal</code> and build this firmware with <code>IDF_PATH</code> pointing there. Set <code>cfg/rtc_cal_samples=0</code> so that our wrap passes through and only the IDF patch acts. Run ≥ 24 h and compare with step 2. The firmware change is local: don't commit it to main, and don't OTA it without a decision.</li>
+    <li><span class="tag leave">todo</span> <strong>Open the PR</strong> from the fork against <code>master</code>: one commit, linked to the issue, with the before/after numbers. Sign the Contributor Agreement when the bot asks.</li>
+    <li><span class="tag leave">todo</span> <strong>After it ships in a release we upgrade to:</strong> delete <code>rtc_clock_fix.cpp</code>, the wrap, <code>die_temp</code> if nothing else uses it, and the <code>cfg/rtc_cal_*</code> settings. Enable the Kconfig option and re-measure with <code>clock_rate_fit.py</code>.</li>
+  </ol>
+</section>
+
+<section id="risks">
+  <h2><span class="n">7</span>Risks</h2>
+  <ul>
+    <li><strong>One board, one chip.</strong> We can test only the C6. The patch touches the generic <code>#else</code> branch, which applies to every PMU chip with an internal RC. Say so in the PR; Espressif's CI covers the rest.</li>
+    <li><strong>Espressif may want it differently:</strong> per-chip, as an RC temperature model, or as their own internal fix. That's fine: the goal is the bug fixed, not our patch merged. That is also why the issue comes first.</li>
+    <li><strong>The magnitude without CSL is unknown</strong> (step 2). With fewer wakes, the reproducer's busy time is what demonstrates it.</li>
+    <li><strong>Wake latency +74 µs</strong> with the option on. That matters only for apps with tight post-wake deadlines, and it is mentioned in the Kconfig help.</li>
+    <li><strong>The review takes time:</strong> it goes through Espressif's internal merge before GitHub. Our wrap stays until then, and it is verified to keep working up to master @ ab95e70748.</li>
+    <li><strong>Privacy:</strong> the fork, issue and PR are public. Nothing from <code>tickets_and_plans/</code>, <code>logs/</code> or <code>secrets.yaml</code> goes there.</li>
+  </ul>
+</section>
+
+<section id="issue">
+  <h2><span class="n">8</span>Draft issue text (fill in the step 2–4 numbers)</h2>
+<pre>Title: Light sleep: RC_SLOW calibrated at sleep entry on a warm die → RTC/esp_timer run fast (ESP32-C6)
+
+Chip: ESP32-C6 (XIAO ESP32C6), RTC_SLOW = internal RC (RTC_CLK_SRC_INT_RC)
+IDF: v6.0.2; same code in release/v6.0, release/v6.1, master @ ab95e70748
+Config: CONFIG_PM_ENABLE=y, automatic light sleep, PM_LIGHTSLEEP_RTC_OSC_CAL_INTERVAL=1
+
+Problem
+sleep_low_power_clock_calibration() measures RTC_SLOW with rtc_clk_cal(CLK_CAL_RTC_SLOW, 10)
+on the way INTO light sleep. At that moment the die is still warm from the active phase. The RC
+has a strong negative tempco (we measured -1541 ±13 ppm/°C on-die), so it speeds up as the die
+cools during sleep, and the sleep is converted with a period that is too long: esp_timer and
+the RTC time run fast.
+
+Measured
+- stock: +&lt;N&gt; ppm against an external reference (busy &lt;X&gt; ms per 1 s wake), growing with the
+  time awake before sleep (+721 ppm at 5-20 ms, +1575 ppm at 20-100 ms)
+- calibrating right after wake-up (die still cold) instead: &lt;M&gt; ppm, flat over a 19-41 °C die
+  range (+0.07 ±2.40 ppm/°C residual)
+- reproducer: &lt;link to tools/rtc_slow_cal_repro&gt;
+
+Proposal
+Take the RTC_SLOW reading in esp_light_sleep_start() right after a light sleep of ≥ 50 ms, and use
+it at the next sleep entry instead of measuring the warm die (Kconfig option, default off).
+About 25 lines, same cost (one 10-cycle calibration per sleep, moved from entry to wake).
+Happy to send a PR. RC_FAST is probably affected the same way, but we did not measure it.</pre>
+</section>
+
+</div>
+</body>
+</html>

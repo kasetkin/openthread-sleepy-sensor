@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MQTT Close Tail Plan</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tickets.css">
+</head>
+<body class="legacy">
+<div class="page">
+
+<header>
+  <div class="eyebrow">Plan FW-2 · openthread-sleepy-sensor firmware</div>
+  <h1>Closing the MQTT session without the retransmit tail</h1>
+  <p class="lede">The ticket's mechanism holds, but there are two separate faults behind it. The cost is larger than the ticket estimated, because the closing socket keeps lwIP's 250 ms TCP timer running for the whole tail. The recommended fix uses less power than the current firmware: fewer wakes and fewer radio frames per cycle.</p>
+  <div class="facts">
+    <span class="chip plan">DONE · aa1d45a, e310eb5, 30459c4 · HW-verified 21.9 h · step 3 not HW-tested (by decision)</span>
+    <span class="chip">Written 2026-09-27</span>
+    <span class="chip">Firmware analysed: 627dbf6 (main 968e712)</span>
+    <span class="chip">Evidence: logs/2026-09-27__removed_csl__*</span>
+  </div>
+  <nav class="toc" aria-label="Contents">
+    <a href="#verdict">1 · Verdict</a>
+    <a href="#evidence">2 · Evidence</a>
+    <a href="#mechanism">3 · Mechanism</a>
+    <a href="#answers">4 · Ticket questions answered</a>
+    <a href="#options">5 · Options compared</a>
+    <a href="#plan">6 · Recommended plan</a>
+    <a href="#verify">7 · Verification</a>
+    <a href="#hwcheck">8 · Hardware check</a>
+    <a href="#side">9 · Side findings</a>
+    <a href="#review">10 · Review corrections</a>
+    <a href="#refs">11 · References</a>
+  </nav>
+</header>
+
+<section id="verdict">
+  <h2><span class="n">1</span>Verdict</h2>
+  <div class="reasons">
+    <div class="reason">
+      <span class="tag remove">Fault 1 · every cycle</span>
+      <h3>The window ends before the TCP close does</h3>
+      <p><code>esp_mqtt_client_stop()</code> returns as soon as <code>close()</code> has queued the device's FIN. <code>onPublishWindowEnd()</code> then switches to 70 s polling, so the broker's final ACK sits at the router until lwIP retransmits the FIN 2.0–2.3 s later. That happened in 15 of 15 non-boot closes.</p>
+    </div>
+    <div class="reason">
+      <span class="tag remove">Fault 2 · discovery cycles</span>
+      <h3>The ACK wait ends two PUBACKs early</h3>
+      <p><code>mqtt_event_handler()</code> counts every <code>MQTT_EVENT_PUBLISHED</code>, including the two retire helpers' uncounted QoS-1 PUBACKs. The wait therefore ends before the last two PUBACKs arrive. One of them is already in the socket, unread, so lwIP closes with <strong>RST</strong>, and the broker's last reply then waits 70 s.</p>
+    </div>
+    <div class="reason">
+      <span class="tag decide">Latent · not observed</span>
+      <h3>If the device closes first, the timer runs for minutes</h3>
+      <p>If esp-mqtt closes the socket before the broker's FIN arrives, the device ends up in TIME_WAIT (120 s). On a failed cycle it is FIN_WAIT_1 instead, retransmitting with exponential backoff. Either way the 4 Hz TCP timer keeps running for minutes, which is hundreds to thousands of extra wakes.</p>
+    </div>
+  </div>
+  <div class="note">
+    <strong>Recommendation:</strong> fix the ACK accounting first (step 1). Then run a short close burst of 40 ms polling from DISCONNECT until lwIP has no TCP connection left (step 2). Finally bound the failure paths with <code>SO_LINGER {1,0}</code> and shorter lwIP MSL and FIN_WAIT timeouts (step 3). In a typical cycle this removes about 10 lwIP timer wakes, the FIN retransmission, the duplicate ACK and the RST, and adds no frames.
+  </div>
+</section>
+
+<section id="evidence">
+  <h2><span class="n">2</span>Evidence</h2>
+  <p>I scanned all 16 MQTT closes in <code>logs/2026-09-27__removed_csl__otbr.log</code> (firmware 627dbf6, no CSL). Times are measured from the device's DISCONNECT (the 62 B uplink).</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Close</th><th>Broker FIN fetched</th><th>Device FIN retransmitted</th><th>Duplicate ACK</th><th>Device RST</th><th>Last device frame</th></tr></thead>
+    <tbody>
+      <tr><td>Boot · 10:21:42</td><td class="bad">none; RST sent at +0.007 s</td><td>—</td><td>—</td><td class="bad">+0.007, then 2 more at +69.9 s</td><td class="bad">+69.94 s</td></tr>
+      <tr><td>10:26:40</td><td>+0.498</td><td>after 1.55 s</td><td class="bad">yes</td><td class="bad">yes</td><td>+2.09</td></tr>
+      <tr><td>14 more, 10:31–11:36</td><td>+0.483 … +0.503</td><td>after 2.01 … 2.26 s</td><td class="bad">14 / 14</td><td class="bad">14 / 14</td><td>+2.54 … +2.82</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>TCP flags, read from the checksums</h3>
+  <p>No capture is needed for this. Each pair below differs only in known header fields, and in a one's-complement checksum, adding <em>d</em> to a header field lowers the checksum by <em>d</em>.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Close</th><th>Segments</th><th>Reading</th></tr></thead>
+    <tbody>
+      <tr><td>10:31:38</td><td><code>8a40</code> → <code>8a3f</code> (broker)<br><code>729a</code> → <code>7299</code> (device)<br><code>8a3e</code> (broker)</td><td>Broker ACK, then broker FIN|ACK with the same seq/ack (FIN = −1). The device answers with ACK, then FIN|ACK. The broker's final ACK has FIN cleared (+1), seq +1 and ack +1 (−2), so the net change is −1. The broker closes first and the device ends in <strong>LAST_ACK</strong>.</td></tr>
+      <tr><td>Boot · 10:21:42</td><td><code>c007</code> at +7 ms<br><code>c003</code>, <code>c002</code> at +69.9 s</td><td><code>c003</code>/<code>c002</code> are lwIP's RST replies to the broker's 4-byte segment (ack +4) and its FIN (ack +5). <code>c007</code> is exactly 4 and 5 above them, so it is the same RST|ACK with ack = <code>rcv_nxt</code>. A FIN|ACK would read <code>c00a</code> and carry the socket's shrunken window. <strong>The boot close was an RST.</strong></td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>How many wakes a publish costs</h3>
+  <p>The sleep counter the ticket thought was gone is still there. The rtc-fix status line's "N sleeps cold" counts every light sleep, because <code>CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_INTERVAL=1</code> makes each sleep entry call <code>rtc_clk_cal()</code>, and the wrapper counts each call. In the CSL-free UART log, a 150 s window that contains a publish has <strong>179–185</strong> sleeps (15 windows) and a window without one has <strong>155–159</strong> (15 windows). A publish therefore costs about <strong>25 wakes</strong>.</p>
+  <figure>
+    <div class="chart sixths" role="img" aria-label="How long the TCP connection stays alive after DISCONNECT: current firmware about 2.8 seconds, option A about 1 second, recommended option A-prime about 0.1 seconds.">
+      <div class="row"><div class="lbl">Current<small>LAST_ACK until retransmit</small></div><div class="track"><div class="bar bad" style="width:93%"></div><div class="range" style="left:70%;width:24%"></div></div><div class="val">2.1–2.8 s</div></div>
+      <div class="row"><div class="lbl">A · fixed 500 ms tail<small>two fast-poll periods</small></div><div class="track"><div class="bar base" style="width:33%"></div></div><div class="val">≈1.0 s</div></div>
+      <div class="row"><div class="lbl">A′ · 40 ms close burst<small>recommended</small></div><div class="track"><div class="bar" style="width:3.3%"></div></div><div class="val">≈0.1 s</div></div>
+    </div>
+    <div class="axis"><span></span><div class="ticks"><span>0</span><span>0.5</span><span>1</span><span>1.5</span><span>2</span><span>2.5</span><span>3 s</span></div><span></span></div>
+    <figcaption>How long the TCP connection stays alive after DISCONNECT. While it is alive, lwIP's TCP timer wakes the chip every 250 ms, so the current tail adds up to ~11 timer wakes on its own, about 40 % of the ~25 wakes a publish costs. The ~40 % is an estimate: some timer ticks may coincide with other wakes.</figcaption>
+  </figure>
+</section>
+
+<section id="mechanism">
+  <h2><span class="n">3</span>Mechanism</h2>
+  <ol>
+    <li><strong>The first ~0.5 s: esp-mqtt waits for the broker's FIN, by accident.</strong> <code>esp_mqtt_client_stop()</code> sends DISCONNECT, sets <code>run = false</code> and waits for <code>STOPPED_BIT</code>. The MQTT task is usually blocked in <code>esp_transport_poll_read()</code> with a 1000 ms timeout (<code>MQTT_POLL_READ_TIMEOUT_MS</code>). It only wakes when the broker's FIN makes the socket readable, and then closes. The FIN needs a data poll. OpenThread restarts the poll timer after every data TX whose MAC ACK has no frame-pending bit (<code>DataPollSender::ResetKeepAliveTimer()</code>), so that poll comes exactly 500 ms after the DISCONNECT. That matches the +0.48–0.50 s in every close.</li>
+    <li><strong>Then 2.0–2.3 s in LAST_ACK.</strong> The device ACKs the FIN, sends its own FIN, and <code>stop()</code> returns. <code>onPublishWindowEnd()</code> then sets the poll period to 70 s. The broker's ACK reaches the router about 4 ms later and waits there until lwIP retransmits the FIN (RTO 2.0–2.3 s, because the measured RTT includes the 500 ms poll). The MAC ACK for that retransmission has frame pending set, so the device polls and gets the ACK plus a second ACK that the broker sent in reply to the retransmission. The device then answers that second ACK with an RST.</li>
+    <li><strong>The 4 Hz timer.</strong> With <code>CONFIG_LWIP_TIMERS_ONDEMAND=y</code>, <code>tcpip_tcp_timer()</code> re-arms itself every 250 ms for as long as <code>tcp_active_pcbs || tcp_tw_pcbs</code> is non-empty (<code>lwip/src/core/timeouts.c:155</code>). A PCB in LAST_ACK is on the active list, so each 250 ms tick is a light-sleep exit.</li>
+    <li><strong>The boot RST.</strong> <code>MQTT_EVENT_PUBLISHED</code> increments <code>received_acks</code> for any msg_id (<code>mqtt_sender.cpp:547</code>). <code>retire_old_battery_adc_time_discovery()</code> and <code>retire_old_max_skip_cycles_discovery()</code> publish at QoS 1 but are not in <code>expected</code>, so <code>BIT_ALL_ACKED</code> fires two PUBACKs early. <code>stop()</code> then runs while one PUBACK is still unread in the 399 B segment delivered at 42.103. Closing with unread data takes <code>tcp_close_shutdown()</code>'s <code>rcv_wnd != TCP_WND_MAX</code> branch (<code>tcp.c:353</code>), and lwIP sends RST (<code>netconn_drain()</code> frees the pbufs without calling <code>tcp_recved()</code>). The last PUBACK, which is most likely the state message's own, arrives 4 ms after the DISCONNECT, and the broker's FIN follows. Both sit at the router until the next idle poll.</li>
+    <li><strong>Side effects of the early ACK.</strong> <code>ok</code> is reported, and <code>s_discovery_sent_mask</code> set, before the state message's PUBACK has arrived. If a history replay follows on the same cycle, a late PUBACK can satisfy its <code>expected_acks = 1</code>, and <code>history_log_advance()</code> then runs for a batch the broker has not confirmed. The same unread-data RST also hits any cycle where <code>runtime_config_apply_pending()</code> echoes a value, because it publishes QoS 1 without waiting (<code>runtime_config.cpp:557</code>).</li>
+  </ol>
+  <div class="note warn"><strong>Two ways into the latent case.</strong> (a) <code>stop()</code> takes the API lock while the MQTT task is mid-iteration. The task then sees <code>state != CONNECTED</code>, skips <code>poll_read</code> and closes at once, before the broker's FIN. (b) On a cycle where the ACK wait failed, <code>select()</code> times out with no FIN, the DISCONNECT is still unacked, and the socket goes to FIN_WAIT_1. It retransmits there until <code>TCP_MAXRTX</code> = 12, with lwIP's backoff doubling up to <code>&lt;&lt;7</code>, which can be tens of minutes during a router hang. Both paths keep the 4 Hz timer running. Neither showed up in this 75 min log, and none of the existing logs can rule them out, because they all have CSL confounding the sleep count.</div>
+</section>
+
+<section id="answers">
+  <h2><span class="n">4</span>Ticket questions answered</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Ticket question</th><th>Answer</th></tr></thead>
+    <tbody>
+      <tr><td>1 · Exact TCP flags</td><td>Resolved from the checksums in §2. A tcpdump is still a good final check, but it no longer blocks anything.</td></tr>
+      <tr><td>2 · Which side closes first</td><td>In normal cycles the broker closes first: Mosquitto closes on DISCONNECT, the device goes to LAST_ACK, and the broker ends in TIME_WAIT. On the boot cycle the device aborted with RST before the broker's FIN.</td></tr>
+      <tr><td>3 · Does a closing socket keep the TCP timer running</td><td>Yes. It runs for as long as any PCB is active or in TIME_WAIT. It is observed today in LAST_ACK for 2.0–2.3 s (≈8–9 ticks). The 120 s TIME_WAIT case only happens if the device closes first, which the log doesn't show but the code allows (§3).</td></tr>
+      <tr><td>4 · Publish 1's late PUBACK</td><td>It is one of the last two QoS-1 PUBACKs of the discovery burst, most likely the state message's own, because the ACK wait stopped two early (fault 2). It arrived 4 ms after the DISCONNECT, which suggests the broker held it until the DISCONNECT segment ACKed the 399 B (§9).</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Corrections to the ticket</h3>
+  <ul>
+    <li><strong>Option C doesn't do what the ticket says.</strong> With <code>SO_LINGER {1,0}</code>, lwIP aborts only when <code>unsent || unacked</code> data remains (<code>api_msg.c:1030</code>). A close after the DISCONNECT has been ACKed is still a normal FIN close. Option C is useful on the failure path instead (step 3).</li>
+    <li>The cost is not "one extra wake": the LAST_ACK dwell alone accounts for ~8–9 timer wakes.</li>
+    <li>The sleep counter was not removed. The rtc-fix status line still counts every light sleep (§2).</li>
+    <li>The RST variant is actually <em>cheaper</em> on the device than the normal one: the PCB is freed at once, so there is no timer tail. What it costs is the router holding frames for 70 s, plus two RX and two RST TX at the next idle poll.</li>
+  </ul>
+</section>
+
+<section id="options">
+  <h2><span class="n">5</span>Options compared</h2>
+  <p>Costs are per publish, counting from the DISCONNECT. "Timer" means lwIP 250 ms ticks. Polls count only this phase's data requests. Today there are two: the 500 ms poll that fetches the FIN, and the frame-pending poll after the retransmission.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Option</th><th>Timer</th><th>TX / RX</th><th>Polls</th><th>Fixes</th><th>Verdict</th></tr></thead>
+    <tbody>
+      <tr><td><strong>Current</strong></td><td>~11</td><td>5 / 3</td><td>2</td><td>—</td><td><span class="tag leave">baseline</span></td></tr>
+      <tr><td><strong>A</strong> · stay at 500 ms for ~550 ms after <code>stop()</code></td><td>~4</td><td>3 / 2</td><td>2</td><td>Fault 1</td><td><span class="tag keep">fallback</span> Needs one <code>vTaskDelay</code> and no new hooks. The stop wait stays at 0.5 s.</td></tr>
+      <tr><td><strong>A′</strong> · 40 ms polling from DISCONNECT until lwIP has no PCB left, cap 300 ms</td><td>0–1</td><td>3 / 2</td><td>2 (+0–2 empty)</td><td>Fault 1, and shortens the window by ~2.7 s</td><td><span class="tag keep">recommended</span> Two link hooks and a ~15-line lwIP check. It only changes the poll period, which is the hardware-proven safe class.</td></tr>
+      <tr><td><strong>B</strong> · wait for the broker's EOF before closing</td><td>~11</td><td>5 / 3</td><td>2</td><td>nothing</td><td><span class="tag remove">reject</span> esp-mqtt already waits for the FIN in <code>select()</code>. The tail comes <em>after</em> that.</td></tr>
+      <tr><td><strong>C</strong> · <code>SO_LINGER {1,0}</code></td><td>unchanged on a normal close; 0 on a failed one</td><td>—</td><td>—</td><td>Latent (b), and (a) when the DISCONNECT is still unacked</td><td><span class="tag keep">step 3</span> Not a tail fix: it only matters when data is still unacked at close.</td></tr>
+      <tr><td><strong>D</strong> · ACK accounting: QoS 0 retires and drain the outbox</td><td>—</td><td>—</td><td>—</td><td>Fault 2, the <code>ok</code> flag, the replay race and the config-echo RST</td><td><span class="tag keep">step 1</span> A correctness fix, zero cost.</td></tr>
+      <tr><td><strong>E</strong> · <code>TCP_MSL</code> 60000→1000, <code>FIN_WAIT_TIMEOUT</code> 20000→2000</td><td>caps TIME_WAIT at 480→8 and FIN_WAIT_2 at 80→8</td><td>—</td><td>—</td><td>Latent (a)</td><td><span class="tag keep">step 3</span> Config only. This firmware uses a fresh port on every connect, so TIME_WAIT protects nothing.</td></tr>
+      <tr><td><strong>F</strong> · keep the TCP connection open across cycles</td><td>+~1200 per 300 s</td><td>fewer</td><td>—</td><td>Would remove connect and close entirely</td><td><span class="tag remove">reject</span> The 4 Hz TCP timer never stops while a PCB exists, which is about 4× the current ~1 wake/s idle rate.</td></tr>
+      <tr><td><strong>G</strong> · always abort (RST without DISCONNECT)</td><td>0</td><td>1 / 0</td><td>0</td><td>Fault 1</td><td><span class="tag remove">reject</span> The theoretical minimum, but lwIP sockets can't RST a fully-ACKed connection without calling <code>tcp_abort()</code> on the internal PCB, and the broker would log a socket error on every cycle.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="muted">Why A′ over A: both need the same two productive polls, but A′ doesn't wait out two 500 ms poll periods with the timer ticking. If a 40 ms poll comes too early, the next one catches the frame 40 ms later. If the router stalls, the 300 ms cap hands over to today's retransmission path, which is then bounded by step 3.</p>
+</section>
+
+<section id="plan">
+  <h2><span class="n">6</span>Recommended plan</h2>
+  <ol class="steps">
+    <li class="step"><input type="checkbox" id="s1" aria-label="Step 1 done"><div>
+      <label for="s1">ACK accounting (fault 2) · main/mqtt_sender.cpp</label>
+      <ul>
+        <li>Publish <code>retire_old_max_skip_cycles_discovery()</code> and <code>retire_old_battery_adc_time_discovery()</code> at QoS 0. The three newer retire helpers already use QoS 0 for exactly this reason. Reword the comment in <code>retire_old_rtc_cal_mode()</code>, which says "the two helpers above publish at QoS 1 without being counted".</li>
+        <li>Add <code>BIT_PUBACK = BIT3</code>, set in the <code>MQTT_EVENT_PUBLISHED</code> case next to the counter. Before the persistent client's <code>stop()</code> on a connected cycle, drain the outbox. esp-mqtt's outbox holds only QoS&gt;0 publishes and SUBSCRIBEs until they are ACKed, so an empty outbox means no ACK is still in flight. This covers the runtime-config echoes and any future uncounted QoS-1 publish. It is event-driven, with no polling:</li>
+      </ul>
+      <pre>// Waits for every outstanding PUBACK/SUBACK before the close: an ACK still in flight at
+// close() is unread data, lwIP answers it with RST, and the broker's FIN then waits 70 s.
+static void wait_outbox_empty(esp_mqtt_client_handle_t client, EventGroupHandle_t eg, uint32_t cap_ms)
+{
+    const TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(cap_ms);
+    while (esp_mqtt_client_get_outbox_size(client) &gt; 0) {
+        const TickType_t now = xTaskGetTickCount();
+        if (now &gt;= deadline) {
+            ESP_LOGW(TAG, "closing with %d outbox bytes unacknowledged", esp_mqtt_client_get_outbox_size(client));
+            return;
+        }
+        xEventGroupWaitBits(eg, BIT_PUBACK, pdTRUE, pdFALSE, deadline - now);
+    }
+}</pre>
+      <ul>
+        <li>Cap: 1000 ms, which is at most two fast polls. On a normal cycle the outbox is already empty and this returns immediately.</li>
+        <li>Alternative, not recommended now: replace the count-based ACK wait with the outbox-empty wait altogether. That would remove the <code>NUMBER_ENTITY_MSGS</code> bookkeeping, but it changes what <code>ok</code> means, so it deserves its own change.</li>
+      </ul>
+    </div></li>
+
+    <li class="step"><input type="checkbox" id="s2" aria-label="Step 2 done"><div>
+      <label for="s2">Close burst (fault 1, option A′) · network_link.h, openthread_link.cpp, wifi_link.cpp, mqtt_sender.cpp</label>
+      <ul>
+        <li><code>NetworkLink</code>: add <code>onSessionClosing</code> and <code>onSessionClosed</code>. For OT, the first saves the current period and sets <code>POLL_CLOSE_MS = 40</code>, and the second restores it. For Wi-Fi both are no-ops. 40 ms is about 10× the ~4 ms router-to-broker-to-router turnaround in the log and well above OT's 10 ms minimum. OT restarts the poll timer after each TX, so the poll lands ~40 ms after the DISCONNECT and ~40 ms after the device's FIN, each time with the reply already queued.</li>
+        <li>An lwIP idle check, run on the tcpip thread. <code>CONFIG_LWIP_TCPIP_CORE_LOCKING</code> is off, so use <code>tcpip_api_call()</code> rather than <code>LOCK_TCPIP_CORE()</code>:</li>
+      </ul>
+      <pre>#include "lwip/tcpip.h"
+#include "lwip/priv/tcp_priv.h"   // tcp_active_pcbs / tcp_tw_pcbs; MQTT is this firmware's only TCP user
+
+static err_t tcp_idle_fn(struct tcpip_api_call_data *)
+{
+    return (tcp_active_pcbs || tcp_tw_pcbs) ? ERR_INPROGRESS : ERR_OK;
+}
+
+static bool lwip_tcp_idle()
+{
+    tcpip_api_call_data call{};
+    return tcpip_api_call(tcp_idle_fn, &amp;call) == ERR_OK;
+}</pre>
+      <pre>// Healthy cycles only: on a failed one the router isn't answering, and 40 ms polls through
+// esp-mqtt's up-to-1 s select() wait would only burn frames.
+static void close_session(esp_mqtt_client_handle_t client, bool healthy)
+{
+    if (!healthy) {
+        esp_mqtt_client_stop(client);
+        return;
+    }
+    s_link-&gt;onSessionClosing();
+    esp_mqtt_client_stop(client);  // DISCONNECT, broker FIN in, our FIN out
+    const TickType_t start = xTaskGetTickCount();
+    while (!lwip_tcp_idle() &amp;&amp; xTaskGetTickCount() - start &lt; pdMS_TO_TICKS(CLOSE_TAIL_CAP_MS))
+        vTaskDelay(pdMS_TO_TICKS(POLL_CLOSE_MS));
+    ESP_LOGI(TAG, "close tail %lu ms", ...);  // for verification; demote to DEBUG later
+    s_link-&gt;onSessionClosed();
+}</pre>
+      <ul>
+        <li>Call it at <code>mqtt_sender.cpp:1495</code> with <code>healthy = (bits &amp; BIT_CONNECTED) &amp;&amp; (ok || !hasAny)</code>. <code>CLOSE_TAIL_CAP_MS = 300</code>. <code>onPublishWindowEnd()</code> stays as it is.</li>
+        <li>The OTA client's <code>MqttClientDeleter</code> can use the same helper later. It is left out of scope because an OTA session is rare and a successful one ends in a reboot.</li>
+      </ul>
+    </div></li>
+
+    <li class="step"><input type="checkbox" id="s3" aria-label="Step 3 done"><div>
+      <label for="s3">Bound the failure paths (latent, options C and E) · sdkconfig.defaults, sdkconfig, mqtt_sender.cpp</label>
+      <ul>
+        <li>Set <code>CONFIG_LWIP_TCP_MSL=1000</code> and <code>CONFIG_LWIP_TCP_FIN_WAIT_TIMEOUT=2000</code> in <strong>both</strong> <code>sdkconfig.defaults</code> and <code>sdkconfig</code>. The DNS64 incident showed that the two can drift apart. <code>TCP_MSL</code> is used only for the LAST_ACK and TIME_WAIT limits (<code>tcp.c:1386, 1459</code>). This caps a leftover LAST_ACK or TIME_WAIT at ~2 s and FIN_WAIT_2 at ~2 s.</li>
+        <li>Set <code>CONFIG_LWIP_SO_LINGER=y</code>, and after <code>BIT_CONNECTED</code> set <code>SO_LINGER {1,0}</code> on the socket, obtained with <code>esp_transport_get_socket(esp_mqtt_client_get_transport(client, "mqtt"))</code>, or <code>"mqtts"</code> with TLS. The scheme parameter is a non-const <code>char *</code>, so pass a local buffer rather than a string literal. A normal close, with everything ACKed, is unchanged. A close with unacked data, such as a failed ACK wait or the mid-iteration race, becomes an immediate RST that frees the PCB. That replaces up to 12 backed-off retransmissions with the timer running all along. No last will is configured, so the broker seeing an RST has no effect that HA can see.</li>
+      </ul>
+    </div></li>
+  </ol>
+  <p>Make each step its own commit, in this order, and commit each one as soon as it builds and is about to be deployed. Build with <code>python3 $IDF_PATH/tools/idf.py build</code>. Before OTA-flashing, check that the retained install flag is clear, per <code>project_ota_fail_csl_analysis.md</code>.</p>
+</section>
+
+<section id="verify">
+  <h2><span class="n">7</span>Verification</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Where</th><th>Today</th><th>Expected after steps 1–2</th></tr></thead>
+    <tbody>
+      <tr><td>OTBR log, per close</td><td>Broker FIN at +0.5 s, FIN retransmitted, duplicate ACK, RST</td><td>Broker FIN within ~50 ms, final ACK ~40 ms after the device's FIN, no repeated device checksum, no duplicate <code>Sent</code>, no device segment after the final ACK</td></tr>
+      <tr><td>OTBR log, boot close</td><td>RST at +7 ms, broker frames held 69.9 s</td><td>Same graceful sequence as every other close</td></tr>
+      <tr><td>UART, rtc-fix "sleeps cold" per 150 s</td><td>179–185 with a publish, 155–159 without</td><td>≈170–180 with a publish; windows without one unchanged (§8)</td></tr>
+      <tr><td>UART, <code>close: drain … stop … tail …</code></td><td>—</td><td>Drain 0 ms, stop ≈20–120 ms, tail ≈0–120 ms, never <code>(cap)</code> on a healthy link (§8)</td></tr>
+      <tr><td>HA, <code>aw</code> / <code>rt</code> / <code>rx</code></td><td>aw ≈ 0.9 s, rt ≈ 70 ms</td><td>Same or lower over ≥ 6 h (§8). The gain (~1–2 % of aw) is within the noise, so the sleep count is the sharp metric.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Step 3 is hard to trigger on demand. The cheapest test is to power-cycle the OTBR during a publish window, then check that the next few status windows' sleep counts return to the idle band instead of climbing by hundreds.</p>
+  <p class="muted">The awake time saved is not measured. If one light-sleep exit and entry costs 0.5–1.5 ms awake, about 10 timer wakes plus 2 TX and 1 RX come to roughly 8–20 ms per 300 s cycle. That fits the ticket's 1–3 % estimate, and the sleep count will pin down the wake part.</p>
+</section>
+
+<section id="hwcheck">
+  <h2><span class="n">8</span>Hardware check: what to look for</h2>
+  <p>Every "before" number below comes from <code>logs/2026-09-27__removed_csl__*</code>: firmware 627dbf6, 35 closes over 2.8 h, produced by the same commands.</p>
+
+  <div class="note"><strong>Results, <code>logs/2026-09-27__mqtt_tail_close__*</code></strong> (firmware 30459c4, 21.9 h, 304 publishes, one boot, two HA restarts). Everything passed. The bullets below are from the first 7.8 h. Over the full run: 142 router-visible closes were all clean; the fit gives 20.6 wakes per publish, down from 24.8; the ~300 s-cycle medians were <code>aw</code> 860 / <code>rt</code> 64.6 / <code>rx</code> 240 ms; and no cycle was missing in HA. The details are in the ticket's §1. Step 3's failure path was not tested on hardware, by decision.
+    <ul>
+      <li><strong>UART:</strong> 95 close lines for 95 publishes and never <code>(cap)</code>. Stop took 27–92 ms and the tail 40–80 ms. Drain was 0 ms, except 215–317 ms on the three config-echo cycles (see the echo row below). No outbox or linger warnings.</li>
+      <li><strong>OTBR:</strong> 88 closes are in the log; 7 fall in the ~40 min lost when the HA host rebooted.
+        <ul>
+          <li>Broker FIN delivered at +0.016 … +0.063 s, final ACK at +0.056 … +0.154 s.</li>
+          <li>0 retransmissions, 0 duplicate deliveries and 0 RSTs, including the boot close and the post-reboot echo close.</li>
+          <li>On the boot close, the last PUBACK now arrives before the DISCONNECT.</li>
+        </ul></li>
+      <li><strong>Wakes per 150 s:</strong> windows with a publish have a median of 176 (IQR 174–179), down from 182 (180–184). Windows without one have 155 (155–157), unchanged, so no socket outlives a cycle. The 337–489 windows are 300–447 s long, because the echo test changed <code>rtc_cal_period_sec</code> itself. Normalised to 150 s they are 164–173.</li>
+      <li><strong>HA medians, 95 cycles against 34:</strong>
+        <ul>
+          <li><code>aw</code> 870.5 ms, down from 907 (−37 ms, −4 %); <code>rt</code> 64.6 ms, down from 70.1; <code>rx</code> 241.5 ms, down from 256. The IQRs don't overlap.</li>
+          <li>The radio conditions were not quieter: CCA failures had a median of 2 against 1, and uplink RSSI was the same. The <code>aw</code> drop is ≈ 20 ms of radio plus ≈ 17 ms of CPU, about 3 ms per wake avoided, which is more than the 0.5–1.5 ms assumed in §7.</li>
+        </ul></li>
+      <li><strong>HA host reboot:</strong> the child detached 2 min after a clean close and re-attached after 10 attempts. The publish that was due in between went out 20 s after the re-attach. No socket was open during the outage, so this did not test step 3.</li>
+    </ul></div>
+
+  <h3>Capture</h3>
+  <ol>
+    <li>Before the OTA, confirm the retained install flag is clear (<code>project_ota_fail_csl_analysis.md</code>).</li>
+    <li>Start the OTBR log before the OTA, at the same INFO level as the baseline, so the <code>MeshForwarder</code> and <code>DataPollHandlr</code> lines appear. Keep it running for at least 6 h. The first publish after the OTA reboot is the boot/discovery cycle, which is the one fault 2 broke, so the capture must include it.</li>
+    <li>Capture the UART for at least the first hour, if USB is available.</li>
+    <li>After about an hour, change one number in HA and set it back one cycle later, for example Humidity min change 2.0 → 2.1 → 2.0. Each change makes the device echo a QoS-1 value just before the close, which exercises the config-echo path.</li>
+    <li>After at least 6 h (≥ 70 cycles), export the device's HA history with the same entities as <code>logs/2026-09-27__removed_csl__HA.csv</code>.</li>
+  </ol>
+
+  <h3>UART</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Check</th><th>Command</th><th>Before</th><th>Pass</th><th>If not</th></tr></thead>
+    <tbody>
+      <tr><td>Close line on every healthy cycle</td><td><code>grep "mqtt-sender: close:"</code></td><td>Not logged. The stop took ~500 ms, waiting for the broker's FIN at the next 500 ms poll.</td><td>One line per <code>sent {…}</code> line. <code>drain 0 ms</code>, <code>stop</code> ≈ 20–120 ms, <code>tail</code> ≈ 0–120 ms, never <code>(cap)</code>.</td><td>Line missing: <code>close_session()</code> took the unhealthy path. <code>stop</code> ≈ 1000 ms: the broker's FIN wasn't fetched within esp-mqtt's 1 s <code>select()</code>, so the 40 ms burst isn't polling. <code>(cap)</code>: the final ACK didn't arrive within 300 ms; look up that close in the OTBR table.</td></tr>
+      <tr><td>Config-echo cycle</td><td><code>grep -A2 "runtime config:"</code></td><td>The echo's PUBACK was still unread at close, so lwIP sent RST.</td><td>The next close line shows <code>drain</code> ≈ 150–350 ms (measured 215–317). The broker forwards the echo back to the device first and holds the 4-byte PUBACK back (Nagle) until the device's delayed ACK, as in <a href="fw-0003_ticket_mqtt_nagle.html"><code>fw-0003_ticket_mqtt_nagle.html</code></a>.</td><td><code>drain</code> ≈ 1000 ms plus a <code>closing with N outbox bytes unacknowledged</code> warning: the drain isn't being woken by the PUBACK.</td></tr>
+      <tr><td>Warnings</td><td><code>grep -E "closing with [0-9]+ outbox bytes|abortive close:"</code></td><td>—</td><td>None on a healthy link.</td><td><code>abortive close:</code> means SO_LINGER wasn't set, so step 3 is inactive. Check <code>CONFIG_LWIP_SO_LINGER</code> in the flashed build.</td></tr>
+      <tr><td>Wakes per 150 s</td><td><code>grep -o "[0-9]* sleeps cold"</code></td><td>Windows without a publish: 155–159, rarely up to 169. Windows with a publish: 179–187. They alternate, because the status line comes every 150 s and a publish every ~300 s.</td><td>Windows without a publish: unchanged. Windows with a publish: ≈ 170–180, 5–10 fewer.</td><td>Windows without a publish rising: a TCP PCB is outliving the cycle and lwIP's 4 Hz timer runs between cycles. Windows with a publish not lower: check the close lines. A tail near 0 with <code>stop</code> ≈ 500 ms means the burst isn't polling.</td></tr>
+      <tr><td>No reboots</td><td><code>"bc":</code> in the <code>sent {…}</code> lines</td><td>Constant</td><td>Constant after the OTA's own reboot</td><td>—</td></tr>
+    </tbody>
+  </table></div>
+  <p class="muted">The drop in wakes is smaller than the ~10 timer ticks removed, because the burst's own 40 ms polls and 20 ms lwIP checks are wakes too. The 168–174 in §7 counted only the removed ticks.</p>
+
+  <h3>OTBR log</h3>
+  <pre>python3 tools/otbr_close_tail.py otbr.log --child 0x2401</pre>
+  <p>The child's RLOC16 is the <code>to:0x…</code> in any <code>Sent IPv6 TCP msg</code> line. It changes only when the device re-attaches to a different parent. The tool prints one row per close, found by the device's 62 B DISCONNECT uplink, with times measured from the DISCONNECT.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Column</th><th>Meaning</th><th>Before</th><th>Pass</th></tr></thead>
+    <tbody>
+      <tr><td><code>FIN in</code></td><td>First frame delivered to the device: the broker's FIN</td><td>+0.475 … +0.490 s</td><td>≤ +0.06 s</td></tr>
+      <tr><td><code>last in</code></td><td>Last delivery: the broker's final ACK</td><td>+2.08 … +2.81 s; boot close +69.93 s</td><td>≤ +0.15 s</td></tr>
+      <tr><td><code>last out</code></td><td>The device's last frame</td><td>+2.09 … +2.82 s, its RST; boot close +69.94 s</td><td>Earlier than <code>last in</code>: it is the device's FIN</td></tr>
+      <tr><td><code>polls/empty</code></td><td>Data polls in the first 1 s, and how many found nothing queued</td><td>1–2 / 0</td><td>2–6 / 0–2. In the first capture it was 2 / 0: the quick poll after the switch to 40 ms fires before the DISCONNECT goes out, and the next one finds the broker's FIN queued.</td></tr>
+      <tr><td><code>retx</code></td><td>Device segments sent twice (FIN retransmission)</td><td>1</td><td>0</td></tr>
+      <tr><td><code>dup</code></td><td>Frames delivered twice</td><td>1</td><td>0</td></tr>
+      <tr><td><code>after-last</code></td><td>Device frames after the last delivery (RST)</td><td>1; boot close 2</td><td>0</td></tr>
+    </tbody>
+  </table></div>
+  <p>This must also hold for the boot close (the first row after the OTA reboot) and for the two config-echo closes. That covers the ticket's "done when": the broker's last segment delivered within 0.5 s, no device retransmission and no double delivery, including the boot publish.</p>
+  <p>Reading one close by hand, the expected sequence is:</p>
+  <ol>
+    <li><code>Received … len:62</code>: the DISCONNECT.</li>
+    <li><code>Prepping indir tx … len:60</code>: the broker's FIN, sometimes after a bare ACK.</li>
+    <li><code>Rx data poll</code> about 40 ms later, then <code>Sent</code>.</li>
+    <li>One or two <code>Received … len:60</code>: the device's ACK and FIN.</li>
+    <li><code>Prepping indir tx … len:60</code>: the broker's final ACK.</li>
+    <li><code>Rx data poll</code>, then <code>Sent</code>.</li>
+    <li>Nothing more from the device until the next cycle.</li>
+  </ol>
+  <p>A <code>Prepping indir tx … len:64</code> after the DISCONNECT is a late PUBACK, which means fault 2 is back.</p>
+  <p class="muted">Optional: <code>tcpdump -i wpan0 -nn 'ip6 host &lt;device fd00:db8:2:… address&gt; and tcp port 1883'</code> on the OTBR host shows the flags directly. For each close, expect <code>[P.]</code> (the DISCONNECT), <code>[F.]</code> from the broker, <code>[.]</code> and <code>[F.]</code> from the device, <code>[.]</code> from the broker, and no <code>[R]</code>. The device's address is the <code>src:</code> of its uplinks in the OTBR log.</p>
+
+  <h3>HA export</h3>
+  <pre>python3 -c "import csv,sys,statistics as s
+r=list(csv.DictReader(open(sys.argv[1])))
+for k in ('hp_awake_time','radio_tx_time','radio_rx_time'):
+    v=[float(x['state']) for x in r if x['entity_id'].endswith(k) and x['state'][:1].isdigit()]
+    print(k, len(v), 'median', round(s.median(v),1), 'IQR', [round(q,1) for q in s.quantiles(v,n=4)[::2]])" HA.csv</pre>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Entity</th><th>Before (36 cycles)</th><th>Pass</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td>HP awake time (<code>aw</code>)</td><td>Median 908 ms, IQR 889–927</td><td>Median ≤ ~915 ms. Expected 5–20 ms lower.</td><td>The IQR is 38 ms, so a 70-cycle median has a standard error of about 4 ms. The expected drop is 1–5 standard errors: likely visible, but not guaranteed. The pass condition is "not higher".</td></tr>
+      <tr><td>Radio TX time (<code>rt</code>)</td><td>70.1 ms, IQR 67.7–70.3</td><td>68–71 ms</td><td>The close loses the FIN retransmission and the RST, and gains 2–3 short polls, so about net zero.</td></tr>
+      <tr><td>Radio RX time (<code>rx</code>)</td><td>256 ms, IQR 238–270</td><td>≤ 256 ms</td><td>There is no duplicate delivery any more. The extra polls' ACK waits are short.</td></tr>
+      <tr><td>Availability</td><td>—</td><td>Every entity updates each cycle, with no <code>unavailable</code> after the first post-OTA cycle. Boot count rises by 1, for the OTA only. "Max skip cycles" and "Battery ADC time" don't reappear.</td><td>The two retire publishes are now QoS 0, but they are still retained deletes.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="muted"><code>aw</code>, <code>rt</code> and <code>rx</code> are read when the state message is built, so each value covers the time since the previous message, and a cycle's close tail shows up in the next row. Drop the first row after the OTA, which carries the boot's costs. Use medians. <code>ha_log_metrics.py</code> reports means, which outlier cycles distort, and it refuses windows shorter than 5 days without <code>--force</code>.</p>
+
+  <h3>Step 3, optional (not run: decided 2026-09-28)</h3>
+  <p class="muted">We decided not to run this test. Step 3 stays verified by the source review in §6 and §10 only. The 7.8 h run shows it leaves healthy closes unchanged.</p>
+  <p>Stop the OTBR (power-cycle it, or stop the agent for ~30 s) right after a cycle's <code>connecting (persistent)</code> line. That cycle fails and prints no close line, because it takes the plain-stop path.</p>
+  <p><strong>Pass:</strong> the next status window without a publish is back in the 155–159 band. Before step 3, a FIN_WAIT_1 socket could add up to ~600 wakes per window (4 Hz × 150 s) until lwIP gave up on it. Once the router is back, the OTBR log should show no retransmissions for the dead connection's port.</p>
+</section>
+
+<section id="side">
+  <h2><span class="n">9</span>Side findings (not part of this fix)</h2>
+  <ul>
+    <li><strong>Mosquitto is likely using Nagle.</strong> In every cycle the broker sends a bare ACK 46–49 ms after the device's 352–355 B burst, which is Linux's delayed-ACK timer. Its 901 B reply (SUBACKs, retained config, PUBACK) then follows only after the device's own delayed ACK, sent 201–206 ms after the previous downlink, has ACKed the earlier 65 B. If the data had been sendable, the ACK would have ridden on it. Mosquitto's <code>set_tcp_nodelay</code> defaults to false. Turning it on is <em>not</em> obviously a win for a 500 ms-polling SED, because the device's delayed-ACK TX is what currently triggers the early frame-pending poll. Now tracked in <a href="fw-0003_ticket_mqtt_nagle.html"><code>docs/tickets_and_plans/fw-0003_ticket_mqtt_nagle.html</code></a>, which also found the device-side stall.</li>
+    <li><strong>The outage tail may be real.</strong> A cycle that dies mid-session leaves a PCB in FIN_WAIT_1 whose timer runs until the link recovers. That may be part of why "blackouts inflate current" in the power estimates. This is a hypothesis. After step 3, the sleep counts around the next outage will confirm or refute it.</li>
+  </ul>
+</section>
+
+<section id="review">
+  <h2><span class="n">10</span>Review corrections</h2>
+  <p>Reviewed 2026-09-27 against the esp-mqtt, lwIP and OpenThread sources in this build. The plan holds. These corrections are part of the implementation.</p>
+  <p>Implemented as three commits on main, not pushed: <code>aa1d45a</code> (step 1), <code>e310eb5</code> (step 2) and <code>30459c4</code> (step 3). One change from §6: the outbox drain runs inside the 40 ms close burst, in <code>close_session()</code>, so a config-echo PUBACK that is still in flight arrives within ~40 ms instead of ~500 ms. The UART prints <code>close: drain N ms, stop N ms, tail N ms</code> on every healthy cycle, with <code>(cap)</code> appended when the tail hits its cap. Use it with the §7 checks.</p>
+  <ul>
+    <li><strong>OpenThread's poll timer runs freely during the publish window (corrects §3 and the reference in §11).</strong> <code>ResetKeepAliveTimer()</code> restarts the timer only when the poll period equals the MLE default (<code>data_poll_sender.cpp:428</code>), so it does nothing under an external period such as 500, 50 or 40 ms. The broker's FIN arrives +0.48–0.50 s after DISCONNECT for a different reason: the DISCONNECT goes out just after the timer poll that fetched the last PUBACK, so the next timer poll comes ~500 ms later. For A′ this means the 40 ms polls are not lined up with the DISCONNECT or the FIN. Switching from 500 to 40 ms also fires the first poll after <code>kMinPollPeriod</code> (<code>ScheduleNextPoll()</code>), usually before the broker's reply is queued. Expect 1–2 empty polls. The ~40–120 ms tail estimate still holds.</li>
+    <li><strong>The drain has to wake on SUBACK and UNSUBACK too.</strong> A SUBSCRIBE stays in the outbox until its SUBACK arrives. If the bit were set only on PUBACK, a drain whose last outstanding item is a SUBACK would sleep until its 1 s cap. The implementation uses <code>BIT_ACK_EVENT</code>, set on PUBLISHED, SUBSCRIBED and UNSUBSCRIBED.</li>
+    <li><strong>The drain's deadline was not safe against tick wrap.</strong> With a 1 kHz tick, <code>now &gt;= deadline</code> misfires when the counter wraps after 49.7 days, and the device now runs longer than that between reboots. The implementation compares elapsed time instead.</li>
+    <li><strong>Drain on healthy cycles only.</strong> The plan said "on a connected cycle". But when the state message was never ACKed, the drain would add 1 s on a link that has already failed its 4 s wait.</li>
+    <li><strong><code>onSessionClosed</code> sets <code>POLL_FAST_MS</code> directly, as <code>onOtaWindowEnd</code> does,</strong> instead of saving and restoring the previous period. The closing hooks always run inside the publish window, so the period to return to is known.</li>
+    <li><strong>MSL 1000 ms makes the LAST_ACK lifetime (2 × MSL = 2 s) about equal to today's FIN retransmission timeout (2.0–2.3 s).</strong> If the close burst hits its 300 ms cap, lwIP may drop the PCB before the retransmission that ends today's tail. The broker's final ACK then waits for the next idle poll, and the device answers it with an RST. That is harmless and cheaper on the device, but the fallback "may" hand over to the retransmission path, not "does".</li>
+    <li><strong>An RST can still happen when downlink data arrives unsolicited.</strong> After <code>stop()</code>, esp-mqtt's task exits on the first readable event. A downlink it didn't ask for, such as HA changing a <code>cfg/*</code> value at that moment, can therefore arrive together with the broker's FIN, and the close is then an RST. This is rare, and the plan accepts it. The device's own config echoes are not affected: Mosquitto queues the forwarded copy ahead of the PUBACK, so the drain reads it first.</li>
+    <li><strong>Ship steps 2 and 3 together.</strong> Step 2's idle check counts every TCP PCB. Before step 3, a FIN_WAIT_1 PCB left over from a failed cycle would make every later healthy close run to the 300 ms cap until that PCB expired.</li>
+  </ul>
+</section>
+
+<section id="refs">
+  <h2><span class="n">11</span>References</h2>
+  <div class="refs">
+    <div class="ref"><a href="fw-0002_ticket_mqtt_close_tail.html"><code>docs/tickets_and_plans/fw-0002_ticket_mqtt_close_tail.html</code></a><span>The ticket this plan answers.</span></div>
+    <div class="ref"><code>main/mqtt_sender.cpp:547, 863–889, 1459, 1495, 1507</code><span>Event handler counter, QoS-1 retire helpers, ACK wait, <code>stop()</code>, window end.</span></div>
+    <div class="ref"><code>main/runtime_config.cpp:557</code><span>QoS-1 echo publishes with no ACK wait.</span></div>
+    <div class="ref"><code>main/net/openthread_link.cpp:66–70, 522–529</code><span><code>POLL_FAST_MS</code>, <code>POLL_SLOW_MS</code>, the window hooks.</span></div>
+    <div class="ref"><code>managed_components/espressif__mqtt/mqtt_client.c:2060–2188, 2300–2330, 2809</code><span>Task loop, <code>poll_read</code>, <code>stop()</code>, <code>get_outbox_size()</code>.</span></div>
+    <div class="ref"><code>$IDF_PATH/components/lwip/lwip/src/core/tcp.c:348–373, 1385, 1459</code><span>RST on unread data; LAST_ACK and TIME_WAIT limits.</span></div>
+    <div class="ref"><code>…/lwip/src/core/timeouts.c:148–180</code><span>On-demand TCP timer, which runs while any PCB exists.</span></div>
+    <div class="ref"><code>…/lwip/src/api/api_msg.c:867–890, 1026–1058</code><span><code>netconn_drain()</code>; linger aborts only with unsent or unacked data.</span></div>
+    <div class="ref"><code>…/openthread/src/core/mac/data_poll_sender.cpp:338–349, 426–432</code><span>The poll timer restarts after a TX with no frame pending only at the MLE default period, never under an external poll period (§10).</span></div>
+    <div class="ref"><code>tools/otbr_close_tail.py</code><span>Per-close report from an OTBR log, used in §8.</span></div>
+    <div class="ref"><code>main/rtc_clock_fix.cpp:70–82, 211</code><span>The per-sleep counter behind "sleeps cold".</span></div>
+  </div>
+</section>
+
+</div>
+</body>
+</html>

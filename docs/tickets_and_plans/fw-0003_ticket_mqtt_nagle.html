@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MQTT Nagle Stalls</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tickets.css">
+</head>
+<body class="legacy">
+<div class="page">
+
+<header>
+  <div class="eyebrow">Ticket FW-3 · openthread-sleepy-sensor firmware</div>
+  <h1>Nagle on both ends stalls every publish window</h1>
+  <p class="lede">Nagle's algorithm is on for both TCP stacks, the device's lwIP and the broker's Linux socket. Combined with the sleepy child's 500 ms polling and lwIP's ~200 ms delayed ACK, it holds data back twice per cycle. The device's state PUBLISH waits about 0.5 s every cycle, and the broker's replies wait again, for a further 0.75 s in 3 of 15 cycles. The cost is latency, not measured power.</p>
+  <div class="fields">
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Closed</span> <span class="tag">2026-09-28, Nagle stays on</span></span></div>
+  </div>
+  <div class="facts">
+    <span class="chip done">CLOSED · 2026-09-28 · Nagle stays on</span>
+    <span class="chip">Follow-up: <a href="fw-0005_ticket_mqtt_persistent_session.html">fw-0005_ticket_mqtt_persistent_session.html</a></span>
+    <span class="chip">Analysis: <a href="fw-0003_plan_mqtt_nagle.html">fw-0003_plan_mqtt_nagle.html</a></span>
+    <span class="chip">Found 2026-09-27</span>
+    <span class="chip">Related: <a href="fw-0002_ticket_mqtt_close_tail.html">fw-0002_ticket_mqtt_close_tail.html</a></span>
+  </div>
+  <nav class="toc" aria-label="Contents">
+    <a href="#resolution">1 · Resolution</a>
+    <a href="#what">2 · What happens</a>
+    <a href="#evidence">3 · Evidence</a>
+    <a href="#mechanism">4 · Mechanism</a>
+    <a href="#cost">5 · Cost</a>
+    <a href="#questions">6 · Open questions</a>
+    <a href="#options">7 · Fix options</a>
+    <a href="#done">8 · Done when</a>
+    <a href="#refs">9 · References</a>
+  </nav>
+</header>
+
+<section id="resolution">
+  <h2><span class="n">1</span>Resolution</h2>
+  <p>Closed on 2026-09-28 with no change to Nagle on either side. The analysis is in <a href="fw-0003_plan_mqtt_nagle.html"><code>docs/tickets_and_plans/fw-0003_plan_mqtt_nagle.html</code></a>. Removing what Nagle holds moved to a new ticket, <a href="fw-0005_ticket_mqtt_persistent_session.html"><code>docs/tickets_and_plans/fw-0005_ticket_mqtt_persistent_session.html</code></a>.</p>
+  <ul>
+    <li><strong>The stalls cost latency, not power, but the frames around them do cost power.</strong> The router answers a data poll after a median of 11.0 ms (n = 1194), and the device keeps its receiver on for that time. Over the 21.9 h run, a cycle's rx was about 11.5 ms per downlink frame it fetched.</li>
+    <li><strong>The slow variant is cheaper.</strong> It covers 121 of 303 cycles (40 %), not 3 of 15. It fetches 2 fewer frames (19 against 21 data polls), because the broker's two bare ACKs are missing. So the next message's rx is 21.8 ms lower (219.7 against 241.5 ms), aw is 25.8 ms lower and rt is 2.5 ms lower (n = 111 against 179), even though the slow variant waits 0.75 s longer.</li>
+    <li><strong>Turning Nagle off would cost frames.</strong> Broker Nagle packs ~13 reply packets into one 896–901 B segment, which arrives as 10 fragments and is ACKed by the DISCONNECT. <code>set_tcp_nodelay</code> would send them as separate segments, and lwIP ACKs every second segment at once. Device <code>TCP_NODELAY</code> alone saves no time: the broker then holds its reply behind the first SUBACK.</li>
+    <li><strong>The stalls come from the per-wake SUBSCRIBEs.</strong> With a persistent MQTT session, a normal wake sends only the state PUBLISH and gets only the PUBACK. Each is the first data in flight on its side, so Nagle never holds it. That is the new ticket.</li>
+  </ul>
+  <h3>Corrections to this ticket</h3>
+  <ul>
+    <li>Option A was called "a free, reversible experiment". It is reversible, but it very likely costs power (§7).</li>
+    <li>§4 says OpenThread restarts the poll timer after every TX without frame pending. Under an external poll period the timer runs freely (<a href="fw-0002_plan_mqtt_close_tail.html"><code>fw-0002_plan_mqtt_close_tail.html</code></a> §10). The steady +0.5 s is phase: each device TX happens just after the poll that fetched what it answers.</li>
+    <li>§5 treats the slow variant's 0.75 s as a possible power cost. The frame count, not the wait, is what differs in power (see above).</li>
+  </ul>
+  <h3>Left over</h3>
+  <ul>
+    <li>The stalls stay on cycles that still subscribe: the first after boot, and any after the broker loses the session. That is tracked in the new ticket.</li>
+    <li>The config-echo drain of 215–317 ms stays: Mosquitto holds the PUBACK behind the forwarded echo until the device's delayed ACK. It is rare and accepted.</li>
+  </ul>
+</section>
+
+<section id="what">
+  <h2><span class="n">2</span>What happens</h2>
+  <p>Nagle's algorithm lets a TCP stack send only one small segment at a time: further small data waits until the peer ACKs what is in flight. On a LAN that wait is a millisecond. Here, the peer's ACK only reaches the device at its next data poll, up to 500 ms later. The broker's Nagle has a similar wait: it needs the device's ACK, and lwIP delays that ACK by about 200 ms.</p>
+  <ol>
+    <li><strong>Device side, every cycle.</strong> After CONNACK, <code>run_publish_cycle()</code> writes three SUBSCRIBEs and the state PUBLISH back to back. Only the first SUBSCRIBE leaves. lwIP holds the rest until the broker's ACK of it arrives, which takes the next 500 ms poll. They then go out together as one 352–355 B segment.</li>
+    <li><strong>Broker side, every cycle.</strong> The broker's replies to that segment (SUBACKs, retained config and manifest, the PUBACK) are held until the device ACKs the broker's previous small segment, and the device sends that delayed ACK 201–215 ms after receiving it.</li>
+    <li><strong>The slow variant, 3 of 15 cycles.</strong> When the released reply reaches the router a few ms <em>after</em> the device's delayed ACK went out, that ACK's MAC ACK carries no frame-pending bit. The reply then waits for the next 500 ms poll, about 0.44 s more.</li>
+  </ol>
+</section>
+
+<section id="evidence">
+  <h2><span class="n">3</span>Evidence</h2>
+  <p>This comes from <code>logs/2026-09-27__removed_csl__otbr.log</code> (firmware 627dbf6, no CSL). All 16 publishes were scanned; times are seconds after the device's SYN. The router logs a queued frame as "Prepping" only when it reaches the head of the child's queue, so a queue time is an arrival time only when the queue was empty.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Step</th><th>Typical cycle (10:36:36)</th><th>Slow cycle (10:41:35)</th></tr></thead>
+    <tbody>
+      <tr><td>CONNACK received</td><td>1.019</td><td>1.019</td></tr>
+      <tr><td>First SUBSCRIBE sent (117 B)</td><td>1.034</td><td>1.033</td></tr>
+      <tr><td>Broker's reply to it</td><td>bare ACK at +4 ms; the SUBACK follows separately</td><td>SUBACK at +5 ms, carrying the ACK</td></tr>
+      <tr><td>…received by the device (next poll)</td><td>1.518</td><td>1.521</td></tr>
+      <tr><td>Held burst sent: 2 SUBSCRIBEs + PUBLISH, one 352 B segment</td><td class="bad">1.566 (+0.53 s after the first SUBSCRIBE)</td><td class="bad">1.558 (+0.53 s)</td></tr>
+      <tr><td>Broker's first reply to the burst</td><td>bare ACK at +48 ms, no data</td><td>65 B SUBACK at +4 ms</td></tr>
+      <tr><td>Device's delayed ACK</td><td>1.739</td><td>2.237</td></tr>
+      <tr><td>Broker's 896–909 B reply (retained messages + PUBACK)</td><td>in the device's frame-pending chain; done 1.935</td><td class="bad">queued at 2.241 (+4 ms after the device ACK, queue empty); done 2.680</td></tr>
+      <tr><td>DISCONNECT</td><td>1.961</td><td class="bad">2.706</td></tr>
+    </tbody>
+  </table></div>
+  <p>Across the 14 non-discovery cycles, the first SUBSCRIBE to the burst takes <strong>0.516–0.546 s</strong> every time. The burst to the last reply takes <strong>0.265–0.378 s</strong> in 11 cycles and <strong>1.119–1.130 s</strong> in 3 (10:41, 11:01, 11:31). The two discovery cycles (boot, 10:26) send full 1280 B segments, which Nagle never holds, and they aren't counted here.</p>
+  <div class="twocol">
+    <div>
+      <h3>Why this is Nagle on the device</h3>
+      <p>The code writes all four messages within a few ms (<code>mqtt_sender.cpp</code>, subscribes then publish, no waits in between). Yet three of them leave together as <em>one</em> segment, 35–55 ms after the broker's ACK reaches the device. Only a held unsent queue produces that. Neither <code>tcp_transport</code> nor esp-mqtt sets <code>TCP_NODELAY</code>.</p>
+    </div>
+    <div>
+      <h3>Why this is Nagle on the broker</h3>
+      <p>In the slow cycles the 896 B reply reaches an <em>empty</em> router queue 4 ms after the device's ACK. That is a true arrival time, and the broker held the data ~680 ms waiting for that ACK. In the typical cycles, the bare ACK at +48 ms is Linux's delayed-ACK timer firing because there was no data to carry the ACK on. Mosquitto's <code>set_tcp_nodelay</code> defaults to false.</p>
+    </div>
+  </div>
+  <p>The same mechanism explains the close-tail ticket's boot-cycle PUBACK arriving 4 ms after the DISCONNECT: the DISCONNECT segment carried the ACK that released it.</p>
+</section>
+
+<section id="mechanism">
+  <h2><span class="n">4</span>Mechanism</h2>
+  <ul>
+    <li><strong>Device Nagle:</strong> lwIP's <code>tcp_output()</code> won't send a segment smaller than MSS while unacked data is in flight. The first SUBSCRIBE is in flight. The broker ACKs it within ~4 ms, but the ACK waits at the router for the device's next poll. OpenThread restarts the poll timer after every TX without frame-pending (<code>DataPollSender::ResetKeepAliveTimer()</code>), so that poll comes a full <code>POLL_FAST_MS</code> = 500 ms after the SUBSCRIBE.</li>
+    <li><strong>Device delayed ACK:</strong> lwIP ACKs a single received segment from <code>tcp_fasttmr()</code>, which runs every <code>CONFIG_LWIP_TCP_TMR_INTERVAL</code> = 250 ms. Observed: 201–215 ms. There is no per-socket quick-ACK in lwIP.</li>
+    <li><strong>Broker Nagle:</strong> once one small reply is unacked, Mosquitto's later small writes are held until the device's delayed ACK arrives.</li>
+    <li><strong>Which variant a cycle gets</strong> depends on how fast the broker answers the first SUBSCRIBE:
+      <ul>
+        <li><em>Typical cycle.</em> The broker ACKs it with a bare ACK before the SUBACK is ready; the delay may be ACL checking, not verified. The device's burst then ACKs only that bare ACK, and the SUBACK is still unacked. All later replies are held, the broker's delayed ACK queues a bare segment at +48 ms, and the device's delayed ACK then finds frame-pending set. The released data arrives within that frame-pending chain.</li>
+        <li><em>Slow cycle.</em> The SUBACK carries the ACK. The burst ACKs it, so the broker sends the next SUBACK at once and holds the rest behind it. Nothing else is queued when the device's delayed ACK goes out, so its MAC ACK has no frame pending, and the released data misses it by 4 ms.</li>
+      </ul>
+    </li>
+  </ul>
+</section>
+
+<section id="cost">
+  <h2><span class="n">5</span>Cost</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Stall</th><th>Cycles hit</th><th>Added window time</th></tr></thead>
+    <tbody>
+      <tr><td>Device Nagle, the burst waits for a poll</td><td>every non-discovery cycle</td><td>≈0.5 s</td></tr>
+      <tr><td>Broker Nagle, the replies wait for the device's delayed ACK</td><td>every cycle</td><td>≈0.2 s</td></tr>
+      <tr><td>Broker Nagle, released just after the frame-pending chance</td><td>3 / 15</td><td>≈0.75 s more</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note warn"><strong>No power cost shows in the data.</strong> The device light-sleeps through these waits. What they add is lwIP's 250 ms TCP-timer ticks and any extra 500 ms polls: roughly 2–3 wakes per 0.5 s of window. Yet the three slow cycles have the <em>lowest</em> HP awake time of the run (the next state message reports <code>aw</code> 874, 881 and 891 ms, against 903–1040 ms for the other steady-state cycles) and the lowest radio RX time (229–238 ms, against 251–368 ms). Their 150 s sleep counts (180, 185, 183) sit inside the normal 179–185 band. Treat this as a latency issue unless a measurement says otherwise.</div>
+  <p>The benefit of a fix is a shorter publish window, about 0.5 s every cycle and 1.2 s in slow ones. A shorter window leaves less room for things to go wrong, for example a router RCP hang landing inside the window.</p>
+</section>
+
+<section id="questions">
+  <h2><span class="n">6</span>Open questions: answered</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Question</th><th>How</th><th>Answer</th></tr></thead>
+    <tbody>
+      <tr><td>1 · Confirm broker-side Nagle directly, and measure Mosquitto's reply latency (ACL checks)</td><td>Capture on the host running Mosquitto and the OTBR: <code>tcpdump -i wpan0 -nn 'ip6 host fd00:db8:2:1:1111:2222:3333:bb02 and tcp port 1883'</code>. Check that each held reply leaves right after a device ACK, and how long each SUBACK takes.</td><td>Not needed. Every session of a variant has the same downlink sequence: <span class="seq">64 60 64 60 65 60 901 60 60 60</span> in 93 of 94, and <span class="seq">64 60 64 65 65 896 60 60</span> in 46 of 46. Nagle on both sides explains both. The capture is still useful for the CONNACK delay in the new ticket.</td></tr>
+      <tr><td>2 · Can the HA Mosquitto add-on take <code>set_tcp_nodelay true</code>?</td><td>Check the add-on's Mosquitto version (the option exists since 2.0) and whether its <code>customize</code> folder (<code>/share/mosquitto/*.conf</code>) accepts general options.</td><td>Yes. The add-on's template has <code>include_dir /share/&lt;customize folder&gt;</code> when customize is on. Not used, see option A.</td></tr>
+      <tr><td>3 · Why are <code>aw</code> and <code>rx</code> lowest in the slow cycles?</td><td>The per-cycle UART log with <code>aw</code>/<code>rx</code> and the router log side by side. Note that <code>aw</code> is reset mid-cycle, so the slow part of cycle <em>n</em> shows up in message <em>n+1</em>. If the reason is real, speeding up the window may not save power at all.</td><td>They fetch 2 fewer downlink frames, the broker's bare ACKs. At ~11 ms of RX each, that accounts for the whole gap, on 290 cycles. As suspected, speeding up the window on its own saves nothing (§1).</td></tr>
+      <tr><td>4 · What would device <code>TCP_NODELAY</code> do on discovery cycles?</td><td>~40 messages would go out as ~40 segments instead of ~8 full ones, with more headers and more broker ACKs to fetch. Measure on a boot cycle, or enable it only when <code>discoveryNeed == 0</code>.</td><td>Moot. <code>TCP_NODELAY</code> is not set.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="options">
+  <h2><span class="n">7</span>Fix options</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Option</th><th>What</th><th>Expected effect / risk</th></tr></thead>
+    <tbody>
+      <tr><td><span class="tag remove">A · rejected</span></td><td>Broker: <code>set_tcp_nodelay true</code> in Mosquitto, through the add-on's customize folder. No firmware change.</td><td>Removes the slow variant (−0.75 s in ~20 % of cycles). Typical cycles stay the same, because the device's delayed ACK still gates delivery. It affects all of the broker's clients, which is harmless on a LAN. It is a free, reversible experiment.</td></tr>
+      <tr><td><span class="tag remove">B · rejected</span></td><td>Device: set <code>TCP_NODELAY</code> on the MQTT socket after <code>BIT_CONNECTED</code> (<code>esp_transport_get_socket(esp_mqtt_client_get_transport(…))</code>). Also merge the three SUBSCRIBEs into one with <code>esp_mqtt_client_subscribe_multiple()</code>, so a cycle sends two segments rather than four.</td><td>The burst leaves with the first SUBSCRIBE: −0.5 s every cycle. <strong>Alone it can be worse:</strong> the broker would send the first SUBACK at once and hold everything else until the device's delayed ACK, which is exactly the slow variant, but on every cycle. Discovery cycles: see question 4.</td></tr>
+      <tr><td><span class="tag remove">C · rejected</span></td><td>Both of the above.</td><td>Every reply is queued at the router within ms of the burst and fetched at the next fast poll. Expected about −0.3 s on typical cycles and −1 s on slow ones. Adds at most one or two frames per cycle; none if the SUBSCRIBEs are merged.</td></tr>
+      <tr><td><span class="tag leave">D · deferred</span></td><td>Poll ~40 ms after each device TX inside the window, to catch replies released by the device's own ACKs.</td><td>Works around the broker's Nagle without touching it, but costs polls on every TX. A and C are cleaner.</td></tr>
+      <tr><td><span class="tag leave">E · deferred</span></td><td>Lower <code>POLL_FAST_MS</code> or <code>CONFIG_LWIP_TCP_TMR_INTERVAL</code>.</td><td>Both are global dials: more polls, or more timer wakes for the whole connection. Out of scope here. <code>POLL_FAST_MS</code> is the known quantization dial for the whole window.</td></tr>
+      <tr><td><span class="tag remove">F · reject</span></td><td>Reorder: PUBLISH first, SUBSCRIBEs after.</td><td>With two writes, Nagle still holds the second. It would also let the PUBACK arrive before the retained config and manifest, so the close could come before they are delivered.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="muted">Outcome, with details in <a href="fw-0003_plan_mqtt_nagle.html"><code>fw-0003_plan_mqtt_nagle.html</code></a> §5:</p>
+  <ul class="muted">
+    <li><strong>A:</strong> rejected. It trades frames for latency: an estimated +3 to +10 downlink frames and ~6 more device ACKs, roughly +35–110 ms of RX per cycle.</li>
+    <li><strong>B:</strong> rejected. On its own the reply finishes at ≈ +1.18 s on every cycle, against today's ≈ 1.22 s average, with the same frames.</li>
+    <li><strong>C:</strong> rejected, because it carries A's frame cost.</li>
+    <li><strong>D and E:</strong> deferred. They are latency-only; re-judge after the persistent session.</li>
+    <li><strong>What replaces them:</strong> a persistent MQTT session, so normal wakes don't subscribe at all (<a href="fw-0005_ticket_mqtt_persistent_session.html"><code>fw-0005_ticket_mqtt_persistent_session.html</code></a>).</li>
+  </ul>
+</section>
+
+<section id="done">
+  <h2><span class="n">8</span>Done when</h2>
+  <ul>
+    <li>Router log after A: no cycle where the burst-to-last-reply time exceeds 0.5 s, over several hours. <span class="tag leave">not applicable</span> A was rejected.</li>
+    <li>Router log after C: the burst leaves within ~50 ms of CONNACK, with no bare broker ACK at about +48 ms followed by held data. Burst to last reply is at most one fast poll plus fragment fetches. <span class="tag leave">not applicable</span> C was rejected.</li>
+    <li>HA and UART: <code>aw</code>, <code>rx</code>, <code>rt</code> and the rtc-fix sleep count per 150 s window are no worse than before, compared over a few hours each. If they are worse, revert: this ticket is about latency, and it must not cost power. <span class="tag leave">moved</span> The new ticket's Done-when covers the stalls and the power checks.</li>
+  </ul>
+</section>
+
+<section id="refs">
+  <h2><span class="n">9</span>References</h2>
+  <div class="refs">
+    <div class="ref"><a href="fw-0003_plan_mqtt_nagle.html"><code>docs/tickets_and_plans/fw-0003_plan_mqtt_nagle.html</code></a><span>The analysis behind the resolution: variant split, per-frame cost, options compared.</span></div>
+    <div class="ref"><a href="fw-0005_ticket_mqtt_persistent_session.html"><code>docs/tickets_and_plans/fw-0005_ticket_mqtt_persistent_session.html</code></a><span>The follow-up ticket that removes what Nagle holds.</span></div>
+    <div class="ref"><code>logs/2026-09-27__mqtt_tail_close__{uart,otbr}</code><span>The 21.9 h run behind §1's numbers.</span></div>
+    <div class="ref"><code>logs/2026-09-27__removed_csl__otbr.log</code><span>Router log; cycles 10:36:36 (typical) and 10:41:35 (slow).</span></div>
+    <div class="ref"><code>logs/2026-09-27__removed_csl__uart.log</code><span>Per-cycle <code>aw</code> and <code>rx</code>, and the rtc-fix sleep counts.</span></div>
+    <div class="ref"><code>main/mqtt_sender.cpp · run_publish_cycle()</code><span>The three <code>esp_mqtt_client_subscribe()</code> calls followed by the state publish.</span></div>
+    <div class="ref"><code>$IDF_PATH/components/tcp_transport/transport_ssl.c</code><span>Opens the socket with no <code>TCP_NODELAY</code>.</span></div>
+    <div class="ref"><code>…/lwip/src/core/tcp.c:236</code><span><code>tcp_fasttmr()</code> every 250 ms sends the delayed ACKs.</span></div>
+    <div class="ref"><code>…/openthread/src/core/mac/data_poll_sender.cpp:338–349, 426–432</code><span>The poll timer restarts after each TX without frame pending.</span></div>
+    <div class="ref"><a href="fw-0002_ticket_mqtt_close_tail.html"><code>docs/tickets_and_plans/fw-0002_ticket_mqtt_close_tail.html</code></a>, <a href="fw-0002_plan_mqtt_close_tail.html"><code>docs/tickets_and_plans/fw-0002_plan_mqtt_close_tail.html</code></a><span>The close-side ticket and its plan; §8 of the plan first noted this.</span></div>
+    <div class="ref"><code>project_light_sleep_power_investigation.md</code><span>Memory note: why <code>POLL_FAST_MS</code> is the quantization dial.</span></div>
+  </div>
+</section>
+
+</div>
+</body>
+</html>

@@ -3,7 +3,7 @@ Regression fixtures for tools/test_ha_log_metrics.py.
 These are the two reconciled measurement windows, filtered to the 11 entities the pipeline
 actually reads, then gzipped. The raw exports are 3.8 MB and 3.4 MB and stay untracked as working
 files; these are ~175 KB and ~160 KB, the same order as the already-tracked voltage_history.csv,
-so section 6 of docs/plan_ha_log_metrics.md is a real gate on every machine rather than one that
+so section 6 of docs/tickets_and_plans/tool-0001_ticket_ha_log_metrics.html is a real gate on every machine rather than one that
 silently skips.
 
   window_a_ss4.csv.gz   2026-08-29T05:00 -> 2026-09-07T09:36, sensor_samples=4,  20 dBm

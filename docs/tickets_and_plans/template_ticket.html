@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>[[Short title]]</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tickets.css">
+</head>
+<body>
+<!--
+  Ticket template. Copy to docs/tickets_and_plans/<id>_ticket_<slug>.html, where <id> is the ticket's ID lowercased
+  and zero-padded to four digits (FW-7: docs/tickets_and_plans/fw-0007_ticket_<slug>.html), then:
+  - Replace every [[...]] placeholder; none may be left (grep -n '\[\[' the new file).
+  - ID: the next free FW-n (firmware, ESP-IDF, Thread, MQTT, power) or TOOL-n (Python tools, dev environment):
+      ls docs/tickets_and_plans/*_ticket_*.html
+  - The <title> above is the ticket's name on the ticket board, tickets.html, which the pre-commit hook
+    generates from the tickets: do not edit the board.
+  - No secrets, usernames or real network addresses: this folder is in git.
+  - Delete these HTML comments, and any optional field or section you don't use.
+  - Conventions: docs/agents/issue-tracker.md. Terms: GLOSSARY.md.
+-->
+<main>
+  <div class="eyebrow">Ticket [[FW-n]] · openthread-sleepy-sensor · [[area, e.g. MQTT publish window]]</div>
+  <h1>[[Title: what changes, in one sentence]]</h1>
+  <p class="lede">[[Two to four sentences: the request, why it matters, and where the ticket stands (written, planned,
+    implemented).]]</p>
+
+  <div class="fields">
+    <!-- Status: pill "open" for Open and In progress, "ok" for Closed. The tag says what is done, with dates and commits. -->
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">[[written YYYY-MM-DD; not planned, not implemented]]</span></span></div>
+    <!-- Triage: one category role and one state role from docs/agents/triage-labels.md. -->
+    <div class="field"><span class="k">Triage</span><span class="v mono">[[enhancement]], [[needs-triage]]</span></div>
+    <div class="field"><span class="k">Priority</span><span class="v">[[Medium]]</span></div>
+    <div class="field"><span class="k">Type</span><span class="v">[[e.g. Power, Bug, Refactor]]</span></div>
+    <div class="field"><span class="k">Component</span><span class="v">[[files, modules, sdkconfig, border router, HA]]</span></div>
+    <div class="field"><span class="k">Reporter</span><span class="v">[[Alex Kasatkin]]</span></div>
+    <div class="field"><span class="k">Assignee</span><span class="v">[[Claude (implementation), Alex (decisions)]]</span></div>
+    <div class="field"><span class="k">Created</span><span class="v mono">[[YYYY-MM-DD]]</span></div>
+    <!-- Optional: only when the ticket changes what the deployed sensor does. -->
+    <div class="field"><span class="k">Device impact</span><span class="v">[[None, or what changes and at which OTA]]</span></div>
+    <!-- Optional: wayfinder child tickets only. -->
+    <div class="field"><span class="k">Part of</span><span class="v">[[FW-n]]</span></div>
+    <div class="field"><span class="k">Blocked by</span><span class="v"><span class="pill ok">None</span> <span class="tag">[[or the IDs this waits on]]</span></span></div>
+  </div>
+
+  <div class="callout info">
+    <p><strong>Owner request, [[YYYY-MM-DD]].</strong> [[The request, close to the owner's words.]]</p>
+  </div>
+
+  <h2>1. Summary</h2>
+  <p>[[What is true today, what will be true after, and the parts the work splits into.]]</p>
+
+  <h2>2. Background</h2>
+  <p>[[Facts read from the code, logs, measurements and earlier tickets, with their sources.]]</p>
+
+  <h2>3. Before and after</h2>
+  <div class="compare">
+    <div>
+      <h3>Now</h3>
+      <ul>
+        <li>[[...]]</li>
+      </ul>
+    </div>
+    <div>
+      <h3>After</h3>
+      <ul>
+        <li>[[...]]</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>4. What does not change</h2>
+  <ul>
+    <li><strong>[[Thing]].</strong> [[Why it stays as it is.]]</li>
+  </ul>
+
+  <h2>5. Risks</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>ID</th><th>Risk</th><th>Evidence and mitigation</th></tr></thead>
+    <tbody>
+      <tr><td class="id">R1</td><td><strong>[[Risk in one line.]]</strong></td>
+        <td>[[Evidence, then mitigation, or who accepted it and in which decision.]]</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>6. Decisions</h2>
+  <!-- The owner decides. An open decision says "Open" in the last column; an answered one starts with the option and the date. -->
+  <div class="table-wrap"><table>
+    <thead><tr><th>ID</th><th>Question</th><th>Options</th><th>Owner decision</th></tr></thead>
+    <tbody>
+      <tr><td class="id">D1</td><td>[[Question?]]</td>
+        <td>(a) [[...]] (b) [[...]]</td>
+        <td>Open.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>7. Scope and acceptance</h2>
+  <!-- Tick an item when done: class="box done". -->
+  <ul class="checks">
+    <li><span class="box"></span><span>[[A checkable outcome.]]</span></li>
+  </ul>
+
+  <h2>Out of scope</h2>
+  <ul>
+    <li>[[...]]</li>
+  </ul>
+
+  <h2>Activity</h2>
+  <!-- Dated entries, oldest first. Append; don't rewrite. -->
+  <div class="log">
+    <div><div class="when">[[YYYY-MM-DD]]</div>Ticket written from [[sources, commit]]. Decisions open. Not planned, not implemented.</div>
+  </div>
+
+  <footer>Related: [[files, tickets and outside sources]].</footer>
+</main>
+</body>
+</html>

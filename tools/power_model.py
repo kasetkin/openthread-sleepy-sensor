@@ -360,7 +360,7 @@ def lp_poll_period_s(sensor_samples, lp_poll_interval_sec=LP_POLL_INTERVAL_DEFAU
     Treat high-sensor_samples predictions as a lower bound until that is resolved. NB the ss=4
     agreement is less clean than it looks: the measured span includes one heater run per interval,
     which biases it +stall/4320 = about +22 ms (+0.11%), so the raw 20.3442 s is a small overshoot
-    sitting on top of what may be a slightly fast RTC_SLOW clock. See docs/plan_ha_log_metrics.md
+    sitting on top of what may be a slightly fast RTC_SLOW clock. See docs/tickets_and_plans/tool-0001_ticket_ha_log_metrics.html
     section 2.2.
     """
     return lp_poll_interval_sec + lp_active_time_s(sensor_samples)
@@ -546,7 +546,7 @@ def capacity_floor(measured_ua_at_nominal, device_ua, self_discharge_floor_pct=0
 #
 # Per-cycle phase durations measured over the two reconciled windows, forward-filled onto the
 # cycle anchor, NOT the mean of the surviving rows -- HA de-duplication makes those a biased
-# sample of cycles (see docs/plan_ha_log_metrics.md section 1.5). ha_log_metrics.py derives these
+# sample of cycles (see docs/tickets_and_plans/tool-0001_ticket_ha_log_metrics.html section 1.5). ha_log_metrics.py derives these
 # and its test suite asserts they still match this pair.
 PHASE_TIMES_WINDOW_A_S = (0.09901, 0.36425, 0.49826)  # 2026-08-29 -> 09-07, sensor_samples=4
 PHASE_TIMES_WINDOW_B_S = (0.09857, 0.31676, 0.50241)  # 2026-08-20 -> 08-29, sensor_samples=16

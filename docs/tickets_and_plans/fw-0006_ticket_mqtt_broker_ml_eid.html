@@ -1,0 +1,176 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MQTT Broker at ML-EID</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tickets.css">
+</head>
+<body class="legacy">
+<div class="page">
+<header>
+  <div class="eyebrow">Ticket FW-6 · openthread-sleepy-sensor firmware</div>
+  <h1>Dial the MQTT broker at the border router's mesh-local address</h1>
+  <p class="lede">The device reaches Mosquitto at the OTBR host's own address inside the Thread OMR prefix. That prefix exists only while the border router's LAN interface is up. A Wi-Fi router reboot on 2026-09-30 withdrew it for 58 s, and one connect failed. An outage longer than 5 minutes would remove the address outright and stop MQTT until the LAN is back, although the device, the border router and the broker never leave the Thread mesh and the HA host. The border router's mesh-local EID does not depend on the LAN.</p>
+  <div class="fields">
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">deployed 2026-09-30 (ffabc60); LAN outage test postponed</span></span></div>
+  </div>
+  <div class="facts">
+    <span class="chip open">TEST IN PROGRESS · outage test postponed</span>
+    <span class="chip done">Deployed: ffabc60, 2026-09-30 05:48 UTC</span>
+    <span class="chip">Created 2026-09-30</span>
+    <span class="chip">Priority: low–medium (resilience; no data lost so far)</span>
+    <span class="chip">Found during <a href="fw-0005_ticket_mqtt_persistent_session.html">fw-0005_ticket_mqtt_persistent_session.html</a> (closed)</span>
+    <span class="chip plan">Condition: the OTBR add-on's firewall stays off</span>
+  </div>
+  <nav class="toc" aria-label="Contents">
+    <a href="#status">0 · Status</a>
+    <a href="#what">1 · What happened</a>
+    <a href="#why">2 · Why it matters</a>
+    <a href="#proposal">3 · Proposal</a>
+    <a href="#checked">4 · Checked 2026-09-30</a>
+    <a href="#risks">5 · Risks and conditions</a>
+    <a href="#steps">6 · Steps</a>
+    <a href="#done">7 · Done when</a>
+    <a href="#refs">8 · References</a>
+  </nav>
+</header>
+
+
+<section id="status">
+  <h2><span class="n">0</span>Status, 2026-09-30</h2>
+  <p>The device publishes to the OTBR's ML-EID, from its own ML-EID, with the session kept. What remains is the LAN outage test, which is postponed until the router can be taken down.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>UTC</th><th>What</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td>05:01–05:10</td><td>OTA 1ccd7b6 → <strong>48aa99b</strong>. <code>secrets.yaml</code> sets the ML-EID as broker.</td><td class="ok">Installed and confirmed; the connect and session work. The download lost the connection 4 times and resumed each time.</td></tr>
+      <tr><td>05:10–05:15</td><td>Broker log for 48aa99b</td><td class="bad">The <strong>source was still the OMR address</strong> <code>fd00:db8:2:…:bb02</code>. ESP-IDF adds mesh-local addresses to lwIP as deprecated, and with no hook, lwIP's rule 3 picks the preferred OMR address. See <a href="fw-0006_plan_ml_eid_source_address.html"><code>fw-0006_plan_ml_eid_source_address.html</code></a>.</td></tr>
+      <tr><td>05:39–05:48</td><td>OTA → <strong>ffabc60</strong>: <code>CONFIG_LWIP_HOOK_IP6_SELECT_SRC_ADDR_CUSTOM=y</code>, so OpenThread picks the source.</td><td class="ok">Installed; the download resumed through 3 drops.</td></tr>
+      <tr><td>05:48–06:54</td><td>1 h soak, broker watcher</td><td class="ok">14 of 14 connects came from <code>fd00:db8:1:1:1111:2222:3333:aa02</code> and none from OMR. There were 13 session takeovers, 1 subscribe burst (after boot), no reboot and no missed cycle (every 294 s). <code>aw</code> was 576–613 ms, on the 6 h fit (≈ 592) and the same as with the OMR source. The optional frame-size check is still unmeasured; see the §6 note.</td></tr>
+      <tr><td>—</td><td>LAN outage test (> 5 min)</td><td><span class="tag decide">postponed</span> The router can't be taken down at the moment.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="what">
+  <h2><span class="n">1</span>What happened</h2>
+  <p>The Wi-Fi router rebooted while the device and the HA host with the OTBR stayed up. Times are UTC, 2026-09-30.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>UTC</th><th>Where</th><th>What</th></tr></thead>
+    <tbody>
+      <tr><td>04:00:09.5</td><td>OTBR log L25098–25117</td><td><code>InfraIf: RUNNING -&gt; NOT RUNNING</code>. The RoutingManager removes the local OMR prefix <code>fd00:db8:2:1::/64</code> from Network Data, unpublishes NAT64 <code>fd00:db8:2:2::/96</code> and <code>fc00::/7</code>, and stops.</td></tr>
+      <tr><td>≈ 04:00:22</td><td>UART L1190–1213</td><td class="bad">The Network Data update arrives while the wake's connect is in flight. The device's OMR address goes <code>preferred=0</code>, and lwIP aborts the connect (<code>Software caused connection abort</code>, errno 113). The cycle is skipped.</td></tr>
+      <tr><td>≈ 04:00:41</td><td>UART L1214–1221</td><td class="ok">The next LP-flagged cycle connects (<code>session resumed, no subscribe</code>), publishes, and <code>replayed 1 backlog entries</code>. This works because a sleepy child sends everything to its parent, which is the OTBR, and the OTBR still holds its deprecated OMR address. The broker's 04:05:44 line <code>… [fd00:db8:2:…:bb02:49239] disconnected: session taken over</code> names this connection's port.</td></tr>
+      <tr><td>04:01:07</td><td>OTBR log L25372, L25391, L25495</td><td><code>InfraIf: NOT RUNNING -&gt; RUNNING</code>. The OMR prefix is added back; NAT64 is active again 3 s later.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Result: no data lost, one reading 20 s late, and the persistent session kept.</p>
+</section>
+
+<section id="why">
+  <h2><span class="n">2</span>Why it matters</h2>
+  <ul>
+    <li><strong>The address has a 5-minute fuse.</strong> OpenThread deprecates the SLAAC addresses of a withdrawn on-mesh prefix, and removes them after <code>OPENTHREAD_CONFIG_IP6_SLAAC_DEPRECATION_INTERVAL</code> = 300 s (<code>src/core/config/ip6.h:168</code>, OT <code>thread-reference-20250612</code>). If the LAN link stays down longer, the host's <code>wpan0</code> no longer holds <code>fd00:db8:2:1:1111:2222:3333:bb01</code>, and the device has no OMR source address. Every wake then fails until the router is back. Readings are replayed afterwards, as far as the RAM history buffer reaches, and HA sees nothing live meanwhile.</li>
+    <li><strong>The IPv4-via-NAT64 option is worse:</strong> NAT64 is withdrawn at once, and <code>192.0.2.250</code> is on the LAN.</li>
+    <li><strong>Nothing on the path needs the LAN.</strong> The device's parent is the OTBR, Mosquitto runs on the same host, and HA reaches Mosquitto over Docker's internal network.</li>
+  </ul>
+</section>
+
+<section id="proposal">
+  <h2><span class="n">3</span>Proposal</h2>
+  <p>Set <code>mqtt_broker_address</code> to the OTBR's mesh-local EID, <strong><code>fd00:db8:1:1:1111:2222:3333:aa01</code></strong> (<code>ot-ctl ipaddr mleid</code>).</p>
+  <ul>
+    <li><strong>It isn't withdrawn.</strong> The mesh-local prefix <code>fd00:db8:1:1::/64</code> comes from the Thread dataset (<code>ot_tlv</code> in <code>secrets.yaml</code> carries it), not from Network Data. The RoutingManager never withdraws it.</li>
+    <li><strong>It's as stable as today's address.</strong> The ML-EID's interface id is kept in the OTBR's settings. It changes only if the OTBR's Thread state is reset or a new network is formed. That would also change the OMR prefix, whose random BR ULA prefix is persisted the same way, and the dataset in <code>secrets.yaml</code>, so it adds no new maintenance.</li>
+    <li><strong>Source address:</strong> the device will connect from its own ML-EID, <code>fd00:db8:1:1:1111:2222:3333:aa02</code>. <em>This did not hold without a firmware change: 48aa99b still used its OMR address as the source. ffabc60 fixes it (see §0).</em></li>
+    <li><strong>Why the README says "never the mesh-local prefix".</strong> That rule is right for a broker on another host, because mesh-local traffic is never routed off the mesh. Here the broker is on the OTBR host: the packet is for one of the host's own addresses, and nothing leaves the mesh.</li>
+    <li><strong>Unchanged:</strong> the client id <code>ESP32_8e2674</code> and its persistent session (same broker). <code>ota_push.py</code> keeps using the LAN address <code>192.0.2.250</code>.</li>
+    <li><strong>A possible side effect, not measured:</strong> with both ends on the mesh-local prefix, 6LoWPAN compresses both addresses with context 0, so frames may get a few bytes shorter. Measure it in the OTBR log; don't count on it.</li>
+  </ul>
+</section>
+
+<section id="checked">
+  <h2><span class="n">4</span>Checked 2026-09-30</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Check</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td><code>docker exec app_core_openthread_border_router ot-ctl ipaddr mleid</code></td><td class="ok"><code>fd00:db8:1:1:1111:2222:3333:aa01</code>, the same address the OTBR log shows as its SRP server.</td></tr>
+      <tr><td><code>… ip -6 addr show dev wpan0</code></td><td class="ok">The host holds it. It also holds the RLOC <code>…:0:ff:fe00:2400</code> and 4 ALOCs, which are not usable: the RLOC changes with the router id, and the ALOCs belong to roles, not to this host.</td></tr>
+      <tr><td>Mosquitto add-on networking (<code>home-assistant/addons: mosquitto/config.yaml</code>)</td><td>Bridge network, ports <code>1883:1883</code>, no <code>host_network</code>. The broker logs the device's real Thread address, so Docker translates addresses in the kernel rather than proxying. Traffic in both directions is forwarded, through the <code>FORWARD</code> chain.</td></tr>
+      <tr><td><code>ip6tables -S FORWARD</code></td><td>Policy DROP. Rules in order: <code>ts-forward</code>, <code>-o wpan0 → OTBR_FORWARD_INGRESS</code>, <code>-i wpan0 → OTBR_FORWARD_EGRESS</code>, <code>DOCKER-USER</code>, <code>DOCKER-FORWARD</code>.</td></tr>
+      <tr><td><code>ip6tables -S OTBR_FORWARD_INGRESS</code></td><td class="ok">A single <code>-j ACCEPT</code>. That is the firewall-off branch of the add-on's <code>otbr-agent/run</code>. The ipset <code>otbr-ingress-allow-dst</code> holds only <code>fd00:db8:2:1::/64</code>, with <code>References: 0</code>.</td></tr>
+      <tr><td><code>OTBR_FORWARD_EGRESS</code> (from the add-on script; not dumped)</td><td class="ok"><code>-j ACCEPT</code> in both the firewall-on and firewall-off branches.</td></tr>
+      <tr><td>With the firewall on (OpenThread <code>src/posix/platform/firewall.cpp</code>, <code>UpdateIpSets()</code>)</td><td class="bad"><code>allow-dst</code> gets only the on-mesh prefixes (the OMR prefix), and the mesh-local prefix goes into <code>deny-src</code>. The broker's replies to the device's ML-EID would hit <code>--pkt-type unicast -j DROP</code>.</td></tr>
+      <tr><td>Consistency check</td><td>During the 58 s withdrawal the OMR prefix wasn't on-mesh either, yet the retry's replies passed. That is what the firewall-off state predicts.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="risks">
+  <h2><span class="n">5</span>Risks and conditions</h2>
+  <div class="note warn"><strong>The OTBR add-on's firewall option must stay off.</strong> If it is ever switched on, the broker's replies to the device's ML-EID are dropped and MQTT stops at once. Write this condition next to the address in <code>secrets.yaml</code> and in the README.</div>
+  <ul>
+    <li><strong>If the address doesn't work, the device rolls itself back.</strong> <code>CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y</code>. The new image is marked valid only after a successful publish (<code>sensorstask.cpp:34</code>). After 5 unconfirmed cycles (<code>UNCONFIRMED_OTA_REBOOT_AFTER_CYCLES</code>, <code>sensorstask.h:218</code>) it reboots into <code>1ccd7b6</code>, and the buffered readings are replayed. USB is the last resort.</li>
+    <li><strong>The download itself is safe:</strong> the running firmware performs the OTA on today's address.</li>
+    <li><strong>An OTBR reinstall or Thread reset changes the ML-EID.</strong> <code>secrets.yaml</code> then needs an update and a USB flash, the same as for the OMR address today.</li>
+    <li><strong>The dev machine's broker watcher reaches the broker over the LAN</strong>, so it goes blind during the outage test. Use HA history, UART and the OTBR log afterwards.</li>
+  </ul>
+</section>
+
+<section id="steps">
+  <h2><span class="n">6</span>Steps</h2>
+  <ol>
+    <li><span class="tag leave">skipped</span> <strong>Pre-check, optional:</strong> <code>docker exec app_core_openthread_border_router ip6tables -S OTBR_FORWARD_EGRESS</code> should show only <code>-j ACCEPT</code>.</li>
+    <li><span class="tag keep">done</span> <strong><code>secrets.yaml</code> (gitignored):</strong> set <code>mqtt_broker_address</code> to the ML-EID. Add a comment with the reason and the firewall condition, and keep the OMR address as a commented rollback value.</li>
+    <li><span class="tag keep">done</span> <strong>README lines 5–8 and <code>secrets.yaml.example</code>:</strong> replace "never the mesh-local prefix" with the rule. A broker on the OTBR host uses the OTBR's ML-EID, with the firewall off. A broker elsewhere uses an address the border router routes (OMR, LAN ULA or GUA), never mesh-local.</li>
+    <li><span class="tag keep">done</span> <strong>Build, commit, stage</strong> with <code>ota_push.py</code>, then Install, or use <code>--install</code>. That was 48aa99b, followed by the source-address fix <strong>ffabc60</strong> (<code>--install</code>).</li>
+    <li><span class="tag keep">done</span> <strong>Verify for ≥ 1 h:</strong> passed on ffabc60, 05:48–06:54 UTC (§0).
+      <ul>
+        <li>The broker log shows <code>New client connected from fd00:db8:1:1:1111:2222:3333:aa02:… as ESP32_8e2674 (p4, c0 …)</code>, preceded by <code>session taken over</code>.</li>
+        <li>One subscribe burst after the OTA boot, then none.</li>
+        <li>The image is confirmed: no second reboot, and <code>ota/installed</code> stays on the new version.</li>
+        <li>HA metrics stay on the 6 h fit (<code>aw</code> ≈ 225 + 1.25 ms per second of gap).</li>
+        <li>OTBR log: frame lengths compared with today. <em>Not measured. Radio TX time per cycle fell by about 0.22 ms (≈ 7 bytes at 250 kbit/s), which hints at context-0 compression.</em></li>
+      </ul></li>
+    <li><span class="tag decide">postponed</span> <strong>Outage test:</strong> take the HA host's LAN down for more than 5 minutes, e.g. the router off for 7 minutes or its cable unplugged. Expected:
+      <ul>
+        <li>The OTBR log shows <code>InfraIf … NOT RUNNING</code>, the OMR prefix and NAT64 withdrawn, and the OMR SLAAC addresses removed after 300 s.</li>
+        <li>Meanwhile every wake still publishes: UART <code>sent</code> and <code>close:</code> lines, and an HA row for every cycle with no gap.</li>
+        <li>New with ffabc60: no connect is aborted when the prefix is withdrawn, because none uses the OMR address.</li>
+      </ul></li>
+  </ol>
+</section>
+
+<section id="done">
+  <h2><span class="n">7</span>Done when</h2>
+  <ul>
+    <li><span class="tag keep">met</span> The device publishes to the ML-EID with its session resumed, for at least 1 h, with no rollback. It now also connects from its own ML-EID.</li>
+    <li><span class="tag decide">open</span> A LAN outage longer than 5 minutes costs no wake: every cycle publishes live.</li>
+    <li><span class="tag keep">met</span> The README, <code>secrets.yaml.example</code> and the <code>secrets.yaml</code> comment state the rule and the firewall condition.</li>
+    <li><span class="tag leave">optional, open</span> The frame-size change is measured.</li>
+  </ul>
+</section>
+
+<section id="refs">
+  <h2><span class="n">8</span>References</h2>
+  <div class="refs">
+    <div class="ref"><code>logs/2026-09-29__mqtt_persistent_session_final__otbr.log</code><span>L25098–25124 (withdrawal) and L25372–25495 (recovery). Its clock here is UTC = OTBR − 11:48:30.10.</span></div>
+    <div class="ref"><code>logs/2029-09-29__mqtt_persistent_session_final__uart.log</code><span>L1190–1221: the aborted connect, the retry and the replay. The year in the file name is a typo.</span></div>
+    <div class="ref"><code>logs/2026-09-29__mqtt_persistent_session__mqtt.log</code><span>Broker log. <code>2026-09-30T04:05:44</code>: the takeover of port 49239. The watcher gap is 04:00:59–04:02:02.</span></div>
+    <div class="ref"><code>openthread: src/core/config/ip6.h:168</code><span>The SLAAC deprecation interval, 300 s.</span></div>
+    <div class="ref"><code>openthread: src/posix/platform/firewall.cpp</code><span><code>UpdateIpSets()</code>: allow-dst holds on-mesh prefixes only; the mesh-local prefix is in deny-src.</span></div>
+    <div class="ref"><code>home-assistant/addons: openthread_border_router/…/otbr-agent/run</code><span>The FORWARD chains, and the firewall-on and firewall-off branches.</span></div>
+    <div class="ref"><code>home-assistant/addons: mosquitto/config.yaml</code><span>Bridge network with a ports mapping, no host_network.</span></div>
+    <div class="ref"><code>README.md:4–19</code><span>The broker-address rule, rewritten 2026-09-30: ML-EID for a broker on the BR host (firewall off), a routed address otherwise.</span></div>
+    <div class="ref"><a href="fw-0006_plan_ml_eid_source_address.html"><code>docs/tickets_and_plans/fw-0006_plan_ml_eid_source_address.html</code></a><span>The source-address fix, commit ffabc60.</span></div>
+    <div class="ref"><code>logs/2026-09-30__ipv6_addr__uart.log</code><span>The OTA to 48aa99b and its first ML-EID connect.</span></div>
+    <div class="ref"><code>main/sensorstask.cpp:34, sensorstask.h:218</code><span>Image confirmation and the unconfirmed-OTA reboot that triggers rollback.</span></div>
+    <div class="ref"><a href="fw-0005_ticket_mqtt_persistent_session.html"><code>docs/tickets_and_plans/fw-0005_ticket_mqtt_persistent_session.html</code></a><span>The closed ticket whose final capture caught this.</span></div>
+  </div>
+</section>
+
+</div>
+</body>
+</html>

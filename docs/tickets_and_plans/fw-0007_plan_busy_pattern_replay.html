@@ -1,0 +1,165 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Busy Pattern Replay Plan</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tickets.css">
+</head>
+<body class="legacy">
+<main class="page">
+
+<header>
+  <div class="eyebrow">Plan FW-7 · ESP32-C6 · RTC_SLOW calibration · follow-up to the MIN_SLP_MS sweep</div>
+  <h1>Work pattern + replay: plan</h1>
+  <p class="lede">The MIN_SLP_MS sweep always used a 200 ms work window. The user's idea is to vary it (10, 10, 200, 200, …) so that the case <em>work 200 → short sleep → work 10 → long sleep</em> occurs. There the post-wake reading (start of work 10) is warm from work 200, and a threshold might help. To compare policies on the same sleeps, the firmware takes both readings itself on every wake (post-wake and at sleep entry) and logs them. Any threshold can then be computed offline from one run.</p>
+  <p><strong>Status 2026-10-22: COMPLETE.</strong> Both runs done, capture stopped by the user, results in docs report §6 (committed 6fc7d1a, not pushed). Board still runs the stock reproducer: needs the sensor firmware reflashed. PR option decision still open. <strong>Earlier: IMPLEMENTED, approved by the user</strong> (main run 8–10 h or longer; run 2 kept). Reproducer commit <code>8f9a406</code> on <code>feat/rtc-cal-repro</code> (local, not pushed). ESP-IDF unchanged: <code>fix/rtc-slow-cal-after-wakeup</code> @ <code>5f666735c6</code>. Both firmwares rebuilt with 0 warnings: <code>build-sweep-0</code> and <code>build-sweep-stock</code> (the sweep's binaries are overwritten). Replay maths checked on a synthetic log (entry +1000 ppm → stock-replay +1000, fix-replay-0 0). Previous results: <code>docs/report_rtc_slow_cal_min_slp_sweep.html</code>.</p>
+  <h3>Resume here (hand-over, written 2026-10-21 16:20 UTC)</h3>
+  <p>This page and the files it names are all a new session needs. The session that started the run may be gone.</p>
+  <div class="tablewrap"><table>
+    <tbody>
+      <tr><td><strong>Board</strong></td><td>Seeed XIAO ESP32-C6, running the <strong>T = 0 build</strong> of the new reproducer since 2026-10-21 16:17:08 UTC (run 1, unheated: leave it off the hot surface). <strong>Host rebooted ~18:12 UTC</strong>: USB power cut, the board power-on reset and restarted the same T = 0 build at 19:09:40 (run 1b, same seed 0x19250, so the same sleep sequence restarts from n=1). The sensor firmware is NOT on the board; it needs a full USB reflash once the experiment is over.</td></tr>
+      <tr><td><strong>Capture</strong></td><td><strong>Now <code>logs/2026-10-22__busy_pattern_replay__uart.log</code></strong> (run 1b, restarted by the user after the host reboot, 19:09 UTC 2026-10-21, pids 2298/2301). Run 1a is in <code>logs/2026-10-21__busy_pattern_replay__uart.log</code> (closed, ends 18:12:20; its last ~60 s are host-stalled, see the run table). On <code>/dev/ttyUSB0</code>. Detached (<code>setsid nohup uv run …</code>), so it survives the session but not a container restart. Check: <code>pgrep -af "clock_drift.py log"</code> and <code>tail -2 &lt;log&gt;</code> (a new <code>C n=</code> line every 0.01–10 s). If it died: <code>cd tools/rtc_slow_cal_repro &amp;&amp; ./sweep.sh capture ../../logs/2026-10-22__busy_pattern_replay__uart.log</code> (appends; the gap only costs data).</td></tr>
+      <tr><td><strong>Code</strong></td><td>Reproducer: <code>tools/rtc_slow_cal_repro</code> on branch <code>feat/rtc-cal-repro</code> @ <code>8f9a406</code> (local, not pushed). ESP-IDF: <code>/workspaces/esp-idf</code> branch <code>fix/rtc-slow-cal-after-wakeup</code> @ <code>5f666735c6</code> (local, not pushed, unchanged by this experiment). Firmwares: <code>build-sweep-0</code> and <code>build-sweep-stock</code> (rebuilt 2026-10-21, 0 warnings). <code>sweep.sh</code> sets the master toolchain environment itself (<code>IDF_TOOLS_PATH=/workspaces/.espressif-master</code>, <code>IDF_PYTHON_ENV_PATH=…/idf6.2_py3.12_env</code>).</td></tr>
+      <tr><td><strong>Ports</strong></td><td>Capture: USB-UART adapter <code>/dev/ttyUSB0</code> (XIAO D6/GPIO16 TX + GND). Flash: USB-Serial-JTAG <code>/dev/ttyACM0</code>.</td></tr>
+      <tr><td><strong>Flash routine</strong></td><td>The app light-sleeps, so USB-JTAG is dead: the user holds BOOT, taps RESET and says "board ready". Then <code>cd tools/rtc_slow_cal_repro &amp;&amp; ./sweep.sh flash &lt;0|stock&gt;</code>. The chip stays in download mode after it, so the user taps RESET. Then check the new banner in the log: <code>REPRO … mode=&lt;fix-idf-0|stock&gt; … busy_ms=10,10,200,200</code>.</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Steps left</h3>
+  <ol>
+    <li><strong>Wait for run 1b</strong> about 8–10 h from 19:10 UTC, i.e. until at least 2026-10-22 ~04:00–05:00 UTC (1a adds 1.7 h to the pooled cells). Longer is fine (user: "maybe it will be even longer"). Interim checks any time:
+<pre>cd tools/rtc_slow_cal_repro
+L=../../logs/2026-10-22__busy_pattern_replay__uart.log   # run 1b; run 1a: same commands on 2026-10-21__… with --length 6800
+uv run --script clock_drift.py fit    $L --skip 600                          # as measured
+uv run --script clock_drift.py fit    $L --skip 600 --replay stock 0 10 50 100 1000
+uv run --script clock_drift.py matrix $L --skip 600 --unit ppm --order threshold --replay 0 100 --work 200,10</pre>
+      <strong>Do not use <code>./sweep.sh status</code> for this run:</strong> its fit is cut at 70 min (<code>--length 4200</code>, the sweep's window). The stop criterion is that the user's cell (work 200 → sleep under 100 ms → work 10 → 1–10 s sleep: rows 1–10 ms and 10–100 ms, column 1–10 s) has an SE under ~20 ppm for T=100 − T=0 (the difference of the two replays; they share the sleeps, so the difference is better than the SEs combined suggest).</li>
+    <li><strong>Close run 1:</strong> record its end time, measured ppm and die range (min–max, mean: always a range) in the run table below, plus the replay table (stock, 0, 10, 50, 100, 1000) and the four <code>--work</code> pairs (200,200 / 10,200 / 200,10 / 10,10).</li>
+    <li><strong>Run 2 (stock, 70 min):</strong> the user puts the board in download mode, <code>./sweep.sh flash stock</code>, RESET, banner <code>mode=stock</code>. After 70 min: <code>fit $L --skip 600</code> against <code>fit $L --skip 600 --replay stock</code> for the stock segment. They must agree within a few ppm (that validates <code>e</code>). Likewise for run 1: <code>fit</code> against <code>--replay 0</code> (validates <code>w</code>). Also check in the stock lines that <code>c(n)</code> = <code>e(n)</code> or one quantum (1311) off.</li>
+    <li><strong>Finish:</strong> <code>./sweep.sh stop</code>. Analysis per §5, compared with the predictions in §1 (written before the run). Write the result as a new section of <code>docs/report_rtc_slow_cal_min_slp_sweep.html</code> (ask the user first) and update the memory note <code>project_upstream_rtc_slow_cal.md</code>.</li>
+  </ol>
+  <div class="note warn"><strong>Watch item (2026-10-21 16:20, first 2.2 min, no skip):</strong> measured +366.7 ppm against <code>--replay 0</code> +285.7, <code>--replay 100</code> +637.2 and <code>--replay stock</code> +725.2. The ordering is as predicted. But the measured-vs-replay-0 gap (−81 ppm) is a self-consistency check, and it should go to about 0 over hours: a few long sleeps dominate 2 min, and one 10-cycle reading is ±364 ppm. If it stays at more than ~20 ppm after the full run, <code>w</code> is not equivalent to ESP-IDF's own post-wake reading. Then look at the per-line <code>c(n) − w(n-1)</code> distribution before trusting any replay.</div>
+  <h3>Still open from the sweep (the user decides)</h3>
+  <ul>
+    <li>PR #19250, sub-option <code>MIN_SLP_MS</code>: (a) remove it and always calibrate after wake (<code>rtc_time_diff &gt; 0</code>, recommended), or (b) keep it with default 0 and a help text describing a wake-latency trade-off. This experiment is the last test before that decision. Any ESP-IDF change: the user checks it before any commit.</li>
+    <li>The PR comment for esp-wzh: not drafted yet; the user posts it (no <code>gh</code> auth in the container).</li>
+    <li><code>docs/report_rtc_slow_cal_min_slp_sweep.html</code> is not committed yet.</li>
+    <li>Follow-up idea, not implemented: after a sleep under ~100 ms, reuse the last post-wake reading taken after a long sleep (estimated +462 → ~+240 ppm). With this run's data it could be one more <code>--replay</code> policy, if the user wants it.</li>
+  </ul>
+  <h3>Standing rules from the user</h3>
+  <ul>
+    <li>ESP-IDF: no commits without the user's check. Push only when asked, in both repos. Commit the reproducer locally once a change builds and is about to be flashed.</li>
+    <li>Docs as local HTML only, never published. Python through uv/ruff, never pip. One declaration per line in C.</li>
+    <li>Logs go in the repo-root <code>logs/</code>. Die temperature is always reported as a min–max range (plus mean).</li>
+    <li>Keep <code>clock_drift.py</code> simple (no new subcommands, no unneeded functions). Experiment settings such as the work pattern go in <code>main.c</code>, not Kconfig.</li>
+    <li>Heating: pass 1 of the sweep was heated on purpose; this run is unheated.</li>
+  </ul>
+  <div class="tablewrap"><table>
+    <thead><tr><th>#</th><th>Build</th><th>Booted (UTC)</th><th>Ended</th><th>Result</th><th>Notes</th></tr></thead>
+    <tbody>
+      <tr><td class="n">0</td><td>T = 0</td><td>2026-10-21 16:17:08 (flashed 16:16:55)</td><td>–</td><td>first lines OK</td><td>bench check: banner <code>busy_ms=10,10,200,200</code>, <code>b</code> cycles correctly, no <code>o=</code>, a 10 ms window + 3.5 ms sleep = 14.1 ms between <code>t</code> values, <code>c(n)</code> = <code>w(n-1)</code> or one quantum (1311) off. Continues as run 1.</td></tr>
+      <tr><td class="n">1a</td><td>T = 0</td><td>2026-10-21 16:17:08 (analysis from 16:27, <code>--skip 600</code>)</td><td>18:12:20, host reboot. Use <code>--length 6800</code> (to ~18:10): from 18:11:20 the host stamps lines up to 10 s off device time (host stalling before the reboot); without the cut the fit gives +330.7 with rms 521 ms</td><td>103.3 min, 5273 lines: <strong>measured +363.2 ±0.1</strong>, rms 18.4 ms; die 25.0..27.0 °C (mean 25.6). Replay: stock +740.2, 0 +356.2, 10 +411.0, 50 +490.3, 100 +516.1, 1000 +614.3</td><td>Watch item settled: measured − replay-0 = +7 ppm (was −81 at 2.2 min), under the 20 ppm bar, so <code>w</code> ≈ ESP-IDF's post-wake reading. Replay monotonic in T, 0 best.</td></tr>
+      <tr><td class="n">1b</td><td>T = 0</td><td>2026-10-21 19:09:40 power-on reset (analysis from ~19:20, <code>--skip 600</code>)</td><td><strong>Closed 2026-10-22 05:27</strong> (user switches the board to download mode for run 2). <strong>Final, all lines, <code>--skip 0</code>:</strong> 617.5 min, 31,508 lines, 0 <code>o=</code>, 1 reset (the power-on at start); die 21.3..29.1 °C (mean 23.2). Measured +349.0; replay stock +755.4, 0 +345.5, 10 +394.5, 50 +464.0, 100 +495.8, 1000 +613.9 (measured − replay-0 = +3.5). T=100 − T=0 paired, long sleeps after a sleep under 100 ms: 200→200 +457 ±22 (792), 10→200 +667 ±24 (776), <strong>200→10 +134 ±21 (781)</strong>, 10→10 +103 ±21 (754). Threshold loses in every pair, by 4.9 SE or more. Docs (cut at 05:29, as in the docs reproduce commands): 200→200 +457 ±22 (794), 10→200 +666 ±24 (781), 200→10 +132 ±21 (783), 10→10 +104 ±21 (755). Added as section 6 of docs/report_rtc_slow_cal_min_slp_sweep.html (2026-10-22).</td><td><strong>Interim 2026-10-22 03:20</strong> (480.9 min, 24,441 lines, 0 <code>o=</code>, no reset): <strong>measured +351.7</strong>, rms 30.7 ms; die 21.3..27.0 °C (mean 22.9; room cooled overnight). Replay: stock +757.4, 0 +347.2, 10 +397.8, 50 +464.9, 100 +495.0, 1000 +611.7 (measured − replay-0 = +4.5). <br><strong>T=100 − T=0</strong>, long sleeps (1–10 s) after a sleep under 100 ms, paired per sleep, mean (e − w)/c ±SE: 200→200 <strong>+446 ±25</strong> (n=614; pred +250…+500 ✓), 10→200 <strong>+663 ±27</strong> (594; pred +400…+700 ✓), <strong>200→10 +106 ±24</strong> (602; pred +15…+100, positive ✓, NOT falsified), 10→10 <strong>+98 ±23</strong> (593; pred +5…+50, higher than predicted). Per row (prev 1–10 ms / 10–100 ms), duration-weighted, = matrix differences: 200→200 +357/+525, 10→200 +584/+739, 200→10 +51/+134, 10→10 +79/+124. <br>Reading: 200→10 ≈ 10→10, so the heat left by work 200 does not shift the choice; the 10 ms window itself adds ~100 ppm between w and e. Absolute level of those long sleeps at T=0 is high (+898…+907 vs +266 after a 1–10 s sleep) because w is warm from work 200, but T=100 is worse still. Threshold loses in every work pair.<br><strong>All lines of this log only (03:27, <code>--skip 0</code>, user: analyze every line of the 10-22 log, do not merge logs):</strong> 497.4 min, 25,323 lines, die 21.3..29.1 °C (mean 22.9): measured +351.8; replay stock +756.7, 0 +347.3, 10 +397.8, 50 +464.9, 100 +495.2, 1000 +611.8. T=100 − T=0 paired: 200→200 +455 ±25 (633), 10→200 +664 ±27 (609), <strong>200→10 +105 ±23 (625)</strong>, 10→10 +101 ±23 (614).</td><td>main run continued, unheated. Separate log, analysed on its own (user: do not merge logs; 1a is not pooled).</td></tr>
+      <tr><td class="n">2</td><td>stock</td><td>2026-10-22 05:30:20 (flashed 05:29:49), same log <code>2026-10-22__busy_pattern_replay__uart.log</code>, new segment from line 31735 (banner <code>mode=stock</code>); analyse that segment only</td><td>done 06:47 (76.7 min, 3818 lines, 0 <code>o=</code>); capture still running</td><td><strong>--skip 600:</strong> 66.7 min, 3247 lines, die 24.0..26.0 °C (mean 24.7): <strong>measured +755.6</strong> ±0.2, <code>--replay stock</code> +752.4 → gap −3.2 ppm: <strong><code>e</code> validated</strong>. Cross-check: run 1b replayed as stock gave +755.6, same as this run measured. Per line, ESP-IDF minus app entry reading c − e: mean −5.1 ±7.7 ppm, sd 450 ppm, max 1459 (4 quanta); only 80 % within ±1 quantum (31 % equal), so the plan's "±1 quantum" expectation was too tight, but it is unbiased noise of two back-to-back 10-cycle readings. With <code>--skip 0</code>: +751.7, die 24.0..30.9.</td><td>70 min, validates e</td></tr>
+    </tbody>
+  </table></div>
+</header>
+
+<section>
+  <h2>1. What we expect, and what would prove us wrong</h2>
+  <p>The threshold only chooses, for each sleep, between two readings around the <em>same</em> work window: the post-wake one at its start (<code>w</code>) and the entry one at its end (<code>e</code>). The window only adds heat, so the model says <code>e</code> is always at least as warm as <code>w</code>, and the threshold always loses or ties. The pattern tests that claim where it is weakest. Predictions are per (work before the short sleep, work after it), for long sleeps (1–10 s) after a sleep under 100 ms, as replay(T = 100) − replay(T = 0):</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Work 1 → short sleep → work 2</th><th>What the readings see</th><th>Predicted T=100 − T=0, ppm</th></tr></thead>
+    <tbody>
+      <tr><td>200 → 200</td><td>the sweep's case</td><td class="n">+250…+500 (the sweep: +252, +496)</td></tr>
+      <tr><td>10 → 200</td><td>w cool (little prior heat), e hot</td><td class="n">larger: +400…+700</td></tr>
+      <tr><td><strong>200 → 10</strong> (the user's case)</td><td>w warm from work 200, e = w + 10 ms of heat</td><td class="n"><strong>small but positive: +15…+100</strong></td></tr>
+      <tr><td>10 → 10</td><td>both near cool</td><td class="n">small: +5…+50</td></tr>
+    </tbody>
+  </table></div>
+  <p><strong>Falsified if</strong> the 200 → 10 cell comes out clearly negative (T=100 better than T=0 by more than 2 SE). That would mean the post-wake reading is biased by something other than heat, e.g. something that hasn't settled yet right after wake, and then the threshold has a real use. Also predicted: the replayed overall ppm is monotonic in T again, with T=0 best, and lower than the sweep's because the mean work is 105 ms instead of 200.</p>
+</section>
+
+<section>
+  <h2>2. Firmware changes (<code>main/rtc_slow_cal_repro.c</code>)</h2>
+  <ol>
+    <li><strong>Work sequence in main.c</strong>: <code>static const uint16_t k_busy_ms[] = {10, 10, 200, 200};</code>. Wake <code>n</code> uses <code>k_busy_ms[(n - 1) % N]</code>. <code>CONFIG_REPRO_BUSY_MS</code> is removed from <code>Kconfig.projbuild</code>, and the <code>BUSY_MS</code> override from <code>sweep.sh</code>; <code>{200}</code> reproduces the sweep. The banner prints <code>busy_ms=10,10,200,200</code>. The sequence is independent of the seeded sleep sequence, so every (work 1, work 2) pair gets about a quarter of each sleep bin.</li>
+    <li><strong>Two shadow readings</strong>, each <code>rtc_clk_cal(CLK_CAL_RTC_SLOW, 10)</code>, the same 10 cycles as ESP-IDF (<code>RTC_CLK_SRC_CAL_CYCLES</code>, <code>sleep_modes.c:146</code>):
+      <ul>
+        <li><code>e</code>, in a new PM <strong>enter</strong> callback, kept as pending. The PM calls it just before <code>esp_light_sleep_start()</code>, i.e. microseconds before ESP-IDF's own entry reading. It is committed only if the exit callback reports a real sleep (<code>slept_us &gt; 0</code>), because a skipped sleep also calls enter.</li>
+        <li><code>w</code>, in the existing <strong>exit</strong> callback, after a real sleep: after <code>esp_light_sleep_start()</code> returns, so a little after ESP-IDF's own post-wake reading.</li>
+        <li>Both callbacks run in IRAM, and <code>rtc_clk_cal</code> is <code>noflash</code> (<code>esp_hw_support/linker.lf</code>). Cost: about 70 µs each, 140 µs per wake. That is 1.4 % of a 10 ms window, and the PM already subtracts the enter callback's time from the sleep.</li>
+      </ul></li>
+    <li><strong>Report line</strong> gets 3 fields: <code>C n=.. t=.. c=.. d=.. r=.. s=.. k=.. e=.. w=.. b=..</code>, where <code>e</code> = entry reading before the sleep that just ended, <code>w</code> = post-wake reading right after it (both Q19 µs, like <code>c</code>), and <code>b</code> = the work window that follows, in ms. That is about 87 characters, 7.6 ms on the wire at 115200 baud. It fits in the 10 ms window because the line is queued after the die reading and the UART FIFO holds 128 bytes. The bench check confirms it (no <code>o=</code>).</li>
+  </ol>
+</section>
+
+<section>
+  <h2>3. Python changes (<code>clock_drift.py</code>, no new subcommand)</h2>
+  <ol>
+    <li><strong>Parse</strong> <code>e</code>, <code>w</code>, <code>b</code> into <code>Point</code> (3 optional fields; older captures parse as before).</li>
+    <li><strong><code>--replay P [P …]</code></strong> on <code>fit</code> and <code>matrix</code>, P = <code>stock</code> or a threshold in ms. One small function rewrites a segment's device time as if ESP-IDF had used that policy, and names the copy <code>stock-replay</code> or <code>fix-replay-&lt;T&gt;</code>, so the existing fit, matrix and <code>--order threshold</code> code works on it unchanged. The maths, per line <code>i</code> with one sleep (<code>k=1</code>):
+<pre>P'(i) = w(i-1)   if policy is a threshold T and s(i-1) &gt; T   (post-wake reading of the previous wake)
+        e(i)     otherwise                                   (entry reading)
+t'(i) = t(i) + sum over lines j &lt;= i of  s(j) * (P'(j) / c(j) - 1)</pre>
+      This is exact for the RC-timed part, because ESP-IDF converts the sleep's RC ticks with <code>c</code>, so <code>ticks × P' = s × P'/c</code>. Lines with <code>k=0</code> (no sleep: 4 % of lines, the 1–2 ms requests) add nothing and don't count as "the previous sleep". <code>k ≥ 2</code> never occurred in 74,441 lines; such a line is counted and skipped.</li>
+    <li><strong><code>--work A,B</code></strong> on <code>matrix</code>: only sleeps whose work before the previous sleep is A and whose work right before the sleep is B (<code>b</code> of the line two before, and of the line before). <code>Sleep</code> gets the two values. With <code>--replay 0 100</code> this prints the two matrices per pair, and the cells subtract by hand.</li>
+  </ol>
+  <p>That is about 40 lines in total. Self-check without new code: <code>fit --replay 0</code> on a T=0 run must equal plain <code>fit</code> (replaying a run's own policy differs only by shadow-vs-ESP-IDF reading noise and timing), and <code>fit --replay stock</code> on the stock run must equal its plain <code>fit</code>.</p>
+</section>
+
+<section>
+  <h2>4. Runs</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>#</th><th>Build</th><th>Length</th><th>Purpose</th></tr></thead>
+    <tbody>
+      <tr><td class="n">0</td><td>T = 0</td><td>10 min</td><td>Bench check: banner, all fields present, <code>b</code> cycles 10, 10, 200, 200, no <code>o=</code>, <code>k</code> mostly 1, <code>c(i) ≈ w(i-1)</code> within one or two quanta (one quantum = 1311 Q19 = 364 ppm).</td></tr>
+      <tr><td class="n">1</td><td>T = 0</td><td>8–16 h (overnight)</td><td>Main run, <strong>unheated</strong>. The device's own policy is T=0, so the run also validates <code>w</code> against ESP-IDF's post-wake reading (<code>fit</code> vs <code>fit --replay 0</code>).</td></tr>
+      <tr><td class="n">2</td><td>stock</td><td>70 min</td><td>Validates <code>e</code> against ESP-IDF's entry reading (<code>fit</code> vs <code>fit --replay stock</code>), so the replay is trusted for both sources.</td></tr>
+    </tbody>
+  </table></div>
+  <p><strong>Why so long:</strong> the key cell (a long sleep after a sleep under 100 ms, with one given work pair) gets about 3 % of the sleeps, about 90–100 per hour. A single reading's noise is large: 1 XTAL count over 10 RC cycles = 364 ppm, and consecutive <code>c</code> values in run 11 differ by 717 ppm (sd/√2). So the paired per-sleep difference between two policies is roughly 500–1000 ppm. 8 h gives about 750 sleeps per cell, SE about 18–36 ppm; 16 h about 13–25. The predicted 200 → 10 effect is +15…+100. <code>status</code> can be checked at any time, and the run stops once that cell's SE is under about 20 ppm. More calibration cycles per shadow reading would cut the noise, but each extra cycle is about 7 µs of work, which heats the 10 ms windows, so no.</p>
+  <p>Firmware: <code>./sweep.sh build 0 stock</code> rebuilds <code>build-sweep-0</code> and <code>build-sweep-stock</code> with the new code. The sweep's binaries are overwritten; they can be rebuilt from <code>36d5659</code>. Capture in <code>logs/2026-10-2x__busy_pattern_replay__uart.log</code>. Same flash routine as the sweep.</p>
+</section>
+
+<section>
+  <h2>5. Analysis</h2>
+<pre>L=logs/…__busy_pattern_replay__uart.log
+clock_drift.py fit    $L --skip 600                                       # as measured
+clock_drift.py fit    $L --skip 600 --replay stock 0 10 50 100 1000       # every policy, same sleeps
+clock_drift.py matrix $L --skip 600 --replay 0 100 --work 200,10          # the user's case
+clock_drift.py matrix $L --skip 600 --replay 0 100 --work 10,200          # and the other three pairs</pre>
+  <ul>
+    <li>Overall ppm per policy, ordered by T: is it still monotonic with 0 best?</li>
+    <li>Per work pair, the rows under 100 ms, long column: T=100 − T=0 against the predictions in §1.</li>
+    <li>Report the die range (min–max, mean) per run, as always.</li>
+  </ul>
+</section>
+
+<section>
+  <h2>6. Decisions for the user</h2>
+  <ol>
+    <li>Go-ahead for §2 and §3 as written. Commits go to <code>feat/rtc-cal-repro</code> (this repo, local only, not pushed). ESP-IDF stays untouched.</li>
+    <li>Main run length: 8 h, or overnight until the 200 → 10 cell's SE &lt; 20 ppm.</li>
+    <li>Run 2 (stock, validates <code>e</code>): keep it or skip it.</li>
+  </ol>
+</section>
+
+<section>
+  <h2>7. Check runs of the committed removal (2026-10-22)</h2>
+  <p>ESP-IDF <code>c67e414a1c</code> (user's commit, threshold removed, not pushed) + reproducer <code>4f5c67c</code> (<code>sweep.sh</code> value <code>fix</code>), clean builds <code>build-sweep-fix</code> / <code>build-sweep-stock</code>, no "dirty", no build warnings. Log <code>logs/2026-10-22__c67e414a1c_check__uart.log</code>, each part analysed on its own, <code>--skip 0</code>.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Build</th><th>Booted (UTC)</th><th>Length</th><th>Die °C</th><th>Measured</th><th>Replay of own policy</th><th>Notes</th></tr></thead>
+    <tbody>
+      <tr><td>ON (<code>mode=fix-idf</code>)</td><td>08:16:25</td><td>12.1 min, 684 lines</td><td>24.3–30.0 (25.4)</td><td class="n">+394.9 ±1.0</td><td class="n">0: +396.7</td><td>replay 100 +537.3, stock +785.0; c(n) vs w(n−1): 83 % within 1 quantum</td></tr>
+      <tr><td>OFF (<code>mode=stock</code>)</td><td>08:29:09</td><td>11.6 min, 669 lines</td><td>25.0–30.1 (25.6)</td><td class="n">+752.7 ±1.0</td><td class="n">stock: +782.8</td><td>replay 0 +331.5; gap 30 ppm is within the noise of ~12 min (run 2 over 67 min: −3)</td></tr>
+    </tbody>
+  </table></div>
+  <p>Banners: <code>App version 4f5c67c</code>, <code>ESP-IDF v6.1-dev-8448-gc67e414a1c</code>, no truncated lines, no crash. Both OK.</p>
+</section>
+
+</main>
+</body>
+</html>

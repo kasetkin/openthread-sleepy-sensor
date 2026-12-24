@@ -6,5 +6,5 @@ secrets.yaml
 /logs/
 /esp-idf/
 /tools/__pycache__/
-/tickets_and_plans/
+/example-tickets-folder/
 /private_git_key/

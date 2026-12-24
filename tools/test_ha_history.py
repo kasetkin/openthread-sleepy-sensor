@@ -143,7 +143,7 @@ class CycleReconstructionTest(unittest.TestCase):
         self.assertEqual(timing.held, 0)
 
     def test_as_of_shifts_where_cycle_table_does_not(self):
-        """The canary from docs/plan_ha_log_metrics.md section 5.2, on planted data.
+        """The canary from docs/tickets_and_plans/tool-0001_ticket_ha_log_metrics.html section 5.2, on planted data.
 
         Entities publish in a different order each cycle, so any entity landing after the anchor
         is pulled back a whole cycle by an as-of join. cycle_table must be immune.

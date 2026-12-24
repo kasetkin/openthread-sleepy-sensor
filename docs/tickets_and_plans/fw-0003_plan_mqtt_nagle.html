@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MQTT Nagle Plan</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tickets.css">
+</head>
+<body class="legacy">
+<div class="page">
+
+<header>
+  <div class="eyebrow">Plan FW-3 · openthread-sleepy-sensor firmware</div>
+  <h1>Nagle stalls: remove what Nagle holds, keep Nagle</h1>
+  <p class="lede">Both stalls happen only because every wake re-subscribes before it publishes. The broker then sends back SUBACKs and the whole retained config set. Turning Nagle off would shorten the wait but add radio frames, and frames are what cost power on this link. Making the persistent client use a persistent MQTT session removes the SUBSCRIBEs from normal wakes. Both stalls go away with them, along with about 12 of the ~20 downlink frames each publish now fetches.</p>
+  <div class="facts">
+    <span class="chip open">PLAN · not implemented</span>
+    <span class="chip">Nagle ticket closed 2026-09-28; work tracked in <a href="fw-0005_ticket_mqtt_persistent_session.html">fw-0005_ticket_mqtt_persistent_session.html</a></span>
+    <span class="chip">Written 2026-09-28</span>
+    <span class="chip">Firmware analysed: 28be926 (close-tail fix included)</span>
+    <span class="chip">Evidence: logs/2026-09-27__mqtt_tail_close__*</span>
+    <span class="chip">Also closes: <a href="fw-0004_ticket_retained_config_downlink.html">fw-0004_ticket_retained_config_downlink.html</a></span>
+    <span class="chip open">§6 and §8 superseded 2026-09-29 by <a href="fw-0005_plan_mqtt_persistent_session.html">fw-0005_plan_mqtt_persistent_session.html</a></span>
+  </div>
+  <nav class="toc" aria-label="Contents">
+    <a href="#verdict">1 · Verdict</a>
+    <a href="#evidence">2 · Evidence</a>
+    <a href="#mechanism">3 · Mechanism</a>
+    <a href="#answers">4 · Ticket questions answered</a>
+    <a href="#options">5 · Options compared</a>
+    <a href="#plan">6 · Recommended plan</a>
+    <a href="#residual">7 · What stays</a>
+    <a href="#verify">8 · Verification</a>
+    <a href="#follow">9 · Follow-ups</a>
+    <a href="#refs">10 · References</a>
+  </nav>
+</header>
+
+<section id="verdict">
+  <h2><span class="n">1</span>Verdict</h2>
+  <div class="reasons">
+    <div class="reason">
+      <h3>Frames cost power, waiting doesn't</h3>
+      <p>The router answers a data poll after a median of 11 ms (n = 1194), and the device's receiver stays on for that whole time. The "slow" cycles wait 0.75 s longer but fetch 2 fewer frames, and they are <em>cheaper</em>: rx is 22 ms lower and aw 26 ms lower (n = 290).</p>
+    </div>
+    <div class="reason">
+      <h3>Turning Nagle off costs frames</h3>
+      <p>Broker Nagle packs ~13 reply packets into one 896–901 B segment. <code>set_tcp_nodelay</code> would send each packet as its own segment, and lwIP would ACK every second one. Device <code>TCP_NODELAY</code> on its own saves no time: the broker then holds its reply behind the first SUBACK.</p>
+    </div>
+    <div class="reason">
+      <h3>The stalls come from the SUBSCRIBEs</h3>
+      <p>With a persistent session, a normal wake sends only the state PUBLISH and gets only the PUBACK. Each is the first data in flight on its side, and Nagle never holds that. Both stalls are gone, and so are ~12 downlink frames, the retained re-delivery, and 0.4–1.2 s of window.</p>
+    </div>
+  </div>
+  <p><strong>Recommendation:</strong> don't change Nagle on either side. First give HA's command topics QoS 1, so changes made while the device sleeps are queued (step 1). Then switch the persistent client to a persistent session that subscribes only when the broker has lost the session, or on the first connect after boot (step 2). This is the retained-config ticket's option A. The broker needs no change, because the HA Mosquitto add-on already runs with persistence on.</p>
+  <div class="note"><strong>Session, not connection.</strong> The TCP connection still opens and closes on every wake, exactly as today. The close burst still ends with no TCP connection left in lwIP, so its 250 ms timer stops between cycles. What persists is the broker's record for this client id: its subscriptions, plus any QoS-1 messages published while the device was away. The broker keeps that record in its own memory and on disk, and sends nothing towards the device between wakes, because there is no connection to send on. Keeping the TCP connection open instead was option F in the close-tail plan, rejected because lwIP's timer wakes the chip 4 times a second while any TCP connection exists: about 1200 extra wakes per 300 s cycle. The code's "persistent client" is only the esp-mqtt handle that is created once and reused, and it already connects and disconnects every cycle.</div>
+</section>
+
+<section id="evidence">
+  <h2><span class="n">2</span>Evidence</h2>
+  <p>This comes from the 21.9 h close-tail run (firmware 30459c4, 304 publishes; the router log holds 142 of the sessions). I split the non-boot cycles into the ticket's two variants. The UART's <code>sent</code> → <code>close:</code> gap minus the close phases gives each cycle's variant. The router log gives each session's downlink message sequence. aw, rx and rt come from the <em>next</em> state message, because they are read mid-cycle, before the stall.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th></th><th>Typical</th><th>Slow</th></tr></thead>
+    <tbody>
+      <tr><td>Cycles (UART)</td><td>182 (60 %)</td><td>121 (40 %). The ticket saw 3 of 15.</td></tr>
+      <tr><td><code>sent</code> → close, without the close phases</td><td>0.92 s (median)</td><td>1.68 s</td></tr>
+      <tr><td>Downlink messages per session (router)</td><td><span class="seq">64 60 64 <b>60</b> 65 <b>60</b> 901 60 60 60</span><br><span class="muted">93 of 94 sessions</span></td><td><span class="seq">64 60 64 65 65 896 60 60</span><br><span class="muted">46 of 46 sessions</span></td></tr>
+      <tr><td>Data polls that fetched a frame</td><td>21 (median)</td><td>19</td></tr>
+      <tr><td>Next message: aw, median (IQR)</td><td>860.9 ms (852.0–872.1)</td><td class="ok">835.1 ms (670.1–848.1)</td></tr>
+      <tr><td>Next message: rx</td><td>241.5 ms (237.4–246.7)</td><td class="ok">219.7 ms (213.1–224.6)</td></tr>
+      <tr><td>Next message: rt</td><td>64.6 ms (64.6–65.5)</td><td class="ok">62.1 ms (60.0–62.1)</td></tr>
+    </tbody>
+  </table></div>
+  <p class="muted">aw, rx and rt are measured on 179 and 111 cycles. That excludes the 3 config-echo cycles and any cycle not followed by a state message within 400 s. Red in the sequences marks the broker's bare ACKs, which only the typical variant has.</p>
+
+  <figure>
+    <figcaption><strong>Radio RX time per publish, ms</strong>: median, with IQR whiskers. The hatched bar is the estimate for a persistent session (§6), ~7–9 fetched frames at ~11.5 ms each. It has not been measured.</figcaption>
+    <div class="chart sixths" role="img" aria-label="Radio RX time per publish: typical 241.5 ms, slow 219.7 ms, persistent session estimated 80 to 110 ms">
+      <div class="row" title="Typical variant: median 241.5 ms, IQR 237.4–246.7, n = 179">
+        <div class="lbl">Today, typical<small>21 frames fetched</small></div>
+        <div class="track"><div class="bar base" style="width:80.5%"></div><div class="range" style="left:79.13%;width:3.1%"></div></div>
+        <div class="val">241.5</div>
+      </div>
+      <div class="row" title="Slow variant: median 219.7 ms, IQR 213.1–224.6, n = 111">
+        <div class="lbl">Today, slow<small>19 frames fetched</small></div>
+        <div class="track"><div class="bar base" style="width:73.23%"></div><div class="range" style="left:71.03%;width:3.84%"></div></div>
+        <div class="val">219.7</div>
+      </div>
+      <div class="row" title="Persistent session, estimate: 80–110 ms (7–9 frames × ~11.5 ms)">
+        <div class="lbl">Persistent session<small>estimate, ~7–9 frames</small></div>
+        <div class="track"><div class="bar est" style="width:31.67%"></div><div class="range" style="left:26.67%;width:10%"></div></div>
+        <div class="val">~95</div>
+      </div>
+    </div>
+    <div class="axis"><span></span><div class="ticks"><span>0</span><span>50</span><span>100</span><span>150</span><span>200</span><span>250</span><span>300</span></div><span></span></div>
+  </figure>
+
+  <div class="twocol">
+    <div>
+      <h3>What one frame costs</h3>
+      <p>Poll to delivery: median 11.0 ms (IQR 11–12) over 1194 single-frame deliveries, and 10.0 ms for the last fragment of a big message. The device holds its receiver open for that time, because the router's host has to prepare every indirect frame. Two frames at ~11 ms each match the variants' rx gap of 21.8 ms. The 13 ms of aw per frame matches the 25.8 ms aw gap. About 20 frames × ~11.5 ms gives the 220–241 ms rx a cycle has today.</p>
+    </div>
+    <div>
+      <h3>What the wait costs</h3>
+      <p>Nothing visible. The slow variant is 0.75 s longer, which adds about 3 lwIP 250 ms timer ticks and one 500 ms fast poll, all while the device light-sleeps. It still comes out cheaper, because the two bare ACKs it avoids cost more than the waiting it adds. This answers the ticket's question 3.</p>
+    </div>
+  </div>
+</section>
+
+<section id="mechanism">
+  <h2><span class="n">3</span>Mechanism</h2>
+  <ul>
+    <li><strong>Why anything is held.</strong> Every wake writes three SUBSCRIBEs and then the state PUBLISH. The broker answers with about 14 MQTT packets: three SUBACKs, the retained cfg values, the manifest and the PUBACK. Nagle lets each side have only one small segment unacknowledged. The ACK for it can only reach or leave the sleepy child at a poll, and the next fast poll comes about 500 ms later, since every device TX follows the poll that fetched what it is answering. So each held packet waits one poll.</li>
+    <li><strong>What Nagle does right here.</strong> It packs everything the broker sends after the first SUBACK into one 896–901 B segment: 10 fragments that the device ACKs for free on its DISCONNECT. If each packet went as its own segment, each would be at least one frame with its own poll and 11 ms wait. The ~37-character device id repeats in every topic, so many of those frames would be close to the 127 B limit.</li>
+    <li><strong>The fix is to leave Nagle nothing to hold.</strong> lwIP always sends at once when nothing is unacked (<code>tcp_do_output_nagle()</code>: <code>unacked == NULL</code>), and Linux does the same. On a resumed session, the state PUBLISH is the device's first data after CONNACK and the PUBACK is the broker's first data after the PUBLISH ACKs the CONNACK. So neither is ever held.</li>
+  </ul>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Seconds after CONNACK is fetched</th><th>Today, typical (10:36:36)</th><th>Today, slow (10:41:35)</th><th>Persistent session</th></tr></thead>
+    <tbody>
+      <tr><td>First SUBSCRIBE out</td><td>+0.015</td><td>+0.014</td><td>none</td></tr>
+      <tr><td>State PUBLISH out</td><td class="bad">+0.547, in the held burst</td><td class="bad">+0.539</td><td class="ok">≈ +0.015, alone (~250 B, 3 frames)</td></tr>
+      <tr><td>Replies fetched</td><td>bare ACK + SUBACK at +0.51; bare ACK; device delayed ACK +0.72 (frame pending); 901 B done +0.92</td><td>SUBACK +0.50; SUBACK +1.00; device delayed ACK +1.22, no frame pending; 896 B from the +1.49 poll, done +1.66</td><td>PUBACK queued at ≈ +0.02, fetched at the next fast poll ≈ +0.5</td></tr>
+      <tr><td>DISCONNECT</td><td>+0.94</td><td class="bad">+1.69</td><td class="ok">≈ +0.52</td></tr>
+      <tr><td>Downlink frames, first SUBSCRIBE to DISCONNECT</td><td>13</td><td>12</td><td class="ok">1–2 (PUBACK, maybe a bare ACK first)</td></tr>
+      <tr><td>Uplink data frames in the same span</td><td>SUB 1 + burst ~4 + ACK 1</td><td>same</td><td class="ok">PUBLISH 3</td></tr>
+    </tbody>
+  </table></div>
+  <p class="muted">The two "today" columns are the ticket's cycles, re-read from <code>logs/2026-09-27__removed_csl__otbr.log</code>. The close-tail fix changed only what comes after DISCONNECT, so everything above is the same on current firmware.</p>
+</section>
+
+<section id="answers">
+  <h2><span class="n">4</span>Ticket questions answered</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Ticket question</th><th>Answer</th></tr></thead>
+    <tbody>
+      <tr><td>1 · Confirm broker Nagle and measure Mosquitto's reply latency</td><td>No longer needed for this plan. Every session of each variant has the same downlink sequence (93 of 94 and 46 of 46), and Nagle on both sides explains both. A tcpdump is still worth doing for the side finding in §9 (the CONNACK delay).</td></tr>
+      <tr><td>2 · Can the add-on take <code>set_tcp_nodelay true</code>?</td><td>Yes. The add-on's config template has <code>include_dir /share/&lt;customize folder&gt;</code> when customize is on, and <code>set_tcp_nodelay</code> is a general option. <strong>Don't set it</strong> (§5, option A).</td></tr>
+      <tr><td>3 · Why are aw and rx lowest in the slow cycles?</td><td>They fetch 2 fewer downlink frames: the broker's two bare ACKs are missing (19 vs 21 data polls). At ~11 ms per frame that accounts for the whole rx gap. It holds on 290 cycles, not just the ticket's 3. Speeding up the window on its own saves nothing; removing frames does.</td></tr>
+      <tr><td>4 · Device <code>TCP_NODELAY</code> on discovery cycles</td><td>Moot. This plan doesn't set <code>TCP_NODELAY</code>.</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Corrections to the ticket</h3>
+  <ul>
+    <li><strong>Option A is not a free experiment.</strong> It is reversible, but it very likely costs power (§5). The ticket assumed "no power cost shows in the data" meant the stalls were the whole cost. The data actually shows that the frame count is.</li>
+    <li><strong>The slow variant is 40 %, not 20 %.</strong> 121 of 303 cycles in the 21.9 h run. Which variant a cycle gets depends on whether Mosquitto writes the first SUBACK before Linux sends its quick ACK.</li>
+    <li><strong>The poll timer is not restarted after each TX.</strong> This was corrected in the close-tail plan §10. Under an external poll period it runs freely. The steady +0.5 s comes from phase: each device TX happens just after the poll that fetched what it answers.</li>
+  </ul>
+  <h3>The retained-config ticket's questions this plan needs</h3>
+  <ul>
+    <li><strong>Session support (its question 2).</strong> The add-on's current Mosquitto template sets <code>persistence true</code>, <code>persistence_location /data/</code> and <code>max_queued_messages 8192</code>. It sets neither <code>persistent_client_expiration</code> (so sessions never expire) nor <code>queue_qos0_messages</code> (so only QoS ≥ 1 messages are queued for an offline client, hence step 1). <code>autosave_interval</code> is left at its default of 1800 s. Step 0 checks the installed version.</li>
+    <li><strong>Does HA read the manifest itself (its question 3)?</strong> Yes. The update entity's <code>latest_version_topic</code> is the manifest topic (<code>mqtt_sender.cpp:215</code>), so HA subscribes to it on its own. The device's subscription only feeds <code>ota_update_due()</code>.</li>
+    <li>Its questions 1 (the exact retained set) and 4 (topic aliases) don't matter once the set is no longer re-sent.</li>
+  </ul>
+</section>
+
+<section id="options">
+  <h2><span class="n">5</span>Options compared</h2>
+  <p>Frames are per normal publish, against today's typical variant. The RX cost uses 11–13 ms per downlink frame (§2).</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Option</th><th>Window</th><th>Frames</th><th>Verdict</th></tr></thead>
+    <tbody>
+      <tr><td>A · broker <code>set_tcp_nodelay true</code></td><td>−0.75 s on slow cycles only</td><td class="bad">+3 to +10 down, ~+6 up (estimate)</td><td><span class="tag remove">reject</span> The ~13 packets would leave as ~13 segments instead of one 10-fragment segment, many of them near a full frame. lwIP ACKs every second in-order segment at once (<code>tcp_ack()</code>, <code>tcp_priv.h:449</code>), where today the DISCONNECT carries the only ACK for the big segment. That is roughly +35–110 ms of RX to save sleep time.</td></tr>
+      <tr><td>B · device <code>TCP_NODELAY</code> alone</td><td>≈ 0: the reply finishes at ≈ +1.18 s every cycle, against today's 0.6 × 0.92 + 0.4 × 1.66 ≈ 1.22 s</td><td>same</td><td><span class="tag remove">reject</span> The burst leaves with the first SUBSCRIBE. The broker sends that SUBACK and holds the rest until the device's delayed ACK. The release then misses frame pending and waits for the next poll: the slow variant on every cycle.</td></tr>
+      <tr><td>C · A + B</td><td>−0.6 to −1.3 s</td><td class="bad">as A</td><td><span class="tag remove">reject</span> Trades frames for latency.</td></tr>
+      <tr><td>D · 40 ms polling while a reply is due, plus flushing the device's delayed ACK</td><td>−0.6 to −1.3 s</td><td>+2–5 empty polls</td><td><span class="tag leave">defer</span> Latency only, and it needs lwIP internals to send an ACK early. Re-judge after G; see §9.</td></tr>
+      <tr><td>E · lower <code>POLL_FAST_MS</code> or the lwIP timer interval</td><td>shorter</td><td>more polls or ticks all window long</td><td><span class="tag leave">defer</span> Global dials, as the ticket says.</td></tr>
+      <tr><td>F · PUBLISH first, SUBSCRIBEs after</td><td>none</td><td>same</td><td><span class="tag remove">reject</span> Nagle holds the second write just the same, as the ticket says.</td></tr>
+      <tr><td>G · persistent session, subscribe only when needed</td><td class="ok">−0.4 s typical, −1.2 s slow</td><td class="ok">−11 to −13 down, −3 data up, ~−12 polls</td><td><span class="tag keep">recommended</span> Removes both stalls and the retained re-delivery. One firmware file, plus two discovery strings. After a lost session, one cycle behaves as today.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="plan">
+  <h2><span class="n">6</span>Recommended plan</h2>
+  <ol class="steps">
+    <li class="step"><input type="checkbox" id="s0" aria-label="Step 0 done"><div>
+      <label for="s0">Broker check, no code · HA host</label>
+      <ul>
+        <li>Confirm the installed add-on matches the template: <code>docker ps --format '{{.Names}}' | grep -i mosquitto</code>, then <code>docker exec &lt;name&gt; grep -nE 'persistence|max_queued|queue_qos0|persistent_client_expiration|autosave|include_dir' /etc/mosquitto/mosquitto.conf</code>. Expect <code>persistence true</code> and <code>/data/</code>, and neither an expiration nor <code>queue_qos0_messages</code>. Also check that nothing in <code>/share/mosquitto</code> overrides them.</li>
+        <li>Nothing needs to change on the broker. With autosave at its 1800 s default, a hard power cut of the HA host can lose sessions created in the last 30 min. The device then gets <code>session_present = 0</code> and subscribes again (step 2), which is today's behaviour for one cycle.</li>
+      </ul>
+    </div></li>
+
+    <li class="step"><input type="checkbox" id="s1" aria-label="Step 1 done"><div>
+      <label for="s1">QoS 1 on HA's command topics · main/mqtt_sender.cpp</label>
+      <ul>
+        <li>Add <code>"qos":1,</code> next to <code>"retain":true,</code> in <code>CMD_PART_TAIL</code> (<code>:250</code>) and <code>UPDATE_DISCOVERY_FMT</code> (<code>:224</code>). HA publishes number, switch and update commands at QoS 0 by default. Mosquitto doesn't queue QoS 0 for an offline client, so with a persistent session a change made while the device sleeps would be dropped. Today it survives only because it is retained and every wake re-subscribes.</li>
+        <li><code>tools/ota_push.py</code> already publishes the manifest at QoS 1, and so do the device's own echoes. Nothing else publishes to the device.</li>
+        <li>The discovery buffers are sized from the format strings' compile-time <code>.size()</code>, so they grow with the edit. HA gets the new configs on the next boot's discovery cycle, which is the OTA reboot that installs step 2.</li>
+        <li>This is harmless on its own under clean sessions, but give it its own commit.</li>
+      </ul>
+    </div></li>
+
+    <li class="step"><input type="checkbox" id="s2" aria-label="Step 2 done"><div>
+      <label for="s2">Persistent session for the persistent client · main/mqtt_sender.cpp</label>
+      <ul>
+        <li><strong>Client ids.</strong> Neither client sets <code>client_id</code> today, so both use the same MAC-derived esp-mqtt default, <code>ESP32_xxxxxx</code> (<code>mqtt_client.c:535</code>). Give <code>build_client_config()</code> (<code>:617</code>) <code>client_id</code> and <code>persistent</code> parameters. The persistent client uses <code>device_id</code> with <code>disable_clean_session = true</code>. The OTA client uses <code>device_id + "-ota"</code> (a static <code>std::string</code>, since the config keeps the pointer) and stays clean. It must not share the id: a clean-session CONNECT under the persistent id would delete the session (MQTT 3.1.1 §3.1.2.4), and the next wake would re-subscribe.</li>
+        <li><strong>Record <code>session_present</code>.</strong> Add <code>std::atomic&lt;bool&gt; session_present</code> to <code>MqttCtx</code> (<code>:135</code>), and set it in the <code>MQTT_EVENT_CONNECTED</code> case (<code>:561</code>) from <code>event-&gt;session_present</code>. esp-mqtt fills it in for MQTT 3.1.1 (<code>mqtt_client.c:2050</code>).</li>
+        <li><strong>Subscribe only when needed</strong>, replacing the three calls at <code>:1357–1361</code>:</li>
+      </ul>
+      <pre>// A resumed session still holds our subscriptions, and the broker queues any QoS-1 change
+// made while we slept, so a normal wake sends no SUBSCRIBE and gets no retained set back --
+// which also leaves Nagle nothing to hold (fw-0003_ticket_mqtt_nagle.html). The first connect after
+// boot subscribes anyway: re-subscribing makes the broker re-send the retained values, which
+// refill the RAM state (OTA manifest/install) the reboot lost.
+const bool subscribe = !ctx.session_present.load() || !s_subscribed_since_boot;
+if (subscribe) {
+    const esp_mqtt_topic_t topics[] = {
+        {ota_topic_manifest(), 1},
+        {ota_topic_install(), 1},
+        {runtime_config_topic_wildcard(), 1},
+    };
+    esp_mqtt_client_subscribe_multiple(client, topics, static_cast&lt;int&gt;(std::size(topics)));
+}
+ESP_LOGI(TAG, "session %s, %s", ctx.session_present.load() ? "resumed" : "new",
+         subscribe ? "subscribed" : "no subscribe");</pre>
+      <ul>
+        <li>Set <code>s_subscribed_since_boot = true</code> only after a healthy cycle (the same <code>ok || !hasAny</code> bar as replay and config), so a subscribe lost on a failed cycle is retried. One SUBSCRIBE packet instead of three also halves the uplink on the cycles that still subscribe.</li>
+        <li><strong>No logic change in OTA or runtime config.</strong> <code>s_manifest</code> and <code>s_install_requested</code> (<code>ota_updater.cpp:66, 70</code>) are only written when a message arrives, so they already carry over between cycles. The TX-power trial counts cycle results, not re-deliveries. Update the comments that assume per-wake re-delivery: <code>ota_updater.h:26, 72</code>, <code>runtime_config.h:14</code>, <code>runtime_config.cpp:70, 81</code>, the block at <code>mqtt_sender.cpp:1353</code>, and the note that the <code>SENSOR_MQTT_RX_BUFFER_SIZE</code> buffer (<code>:166</code>) is for 3 SUBACKs.</li>
+        <li>Nothing changes in the ACK accounting or the close. esp-mqtt empties its outbox on every stop (<code>mqtt_client.c:2186</code>), so no stale item is re-sent on the next connect. PUBACKs for inbound QoS-1 messages go out straight from the MQTT task and never enter the outbox.</li>
+      </ul>
+    </div></li>
+
+    <li class="step"><input type="checkbox" id="s3" aria-label="Step 3 done"><div>
+      <label for="s3">Build, commit, OTA, capture</label>
+      <ul>
+        <li>Build with <code>python3 $IDF_PATH/tools/idf.py build</code>. Commit step 1 and step 2 separately as soon as the build is going onto the device.</li>
+        <li>Before the OTA, check that the retained install flag is clear (<code>project_ota_fail_csl_analysis.md</code>). Start the OTBR log before the OTA, at the same INFO level, and keep it running for at least 6 h. Capture the UART for the first hour if USB is available.</li>
+        <li>Run the functional tests in §8 during the capture, not after it.</li>
+      </ul>
+    </div></li>
+  </ol>
+  <p class="progress" id="progress"></p>
+</section>
+
+<section id="residual">
+  <h2><span class="n">7</span>What stays after the fix (accepted)</h2>
+  <ul>
+    <li><strong>Subscribe cycles</strong> (the first after boot, and any after a lost session) keep today's pattern: SUBSCRIBE, then a held PUBLISH, then the retained set behind the SUBACK. Values HA has re-published since step 1 are stored at QoS 1, so they arrive at QoS 1 and the device PUBACKs each one; device Nagle packs those PUBACKs into one or two segments. That is once per boot, and a boot cycle is dominated by discovery anyway.</li>
+    <li><strong>Cycles with a queued change</strong>: the broker sends CONNACK and holds the queued PUBLISH until the state PUBLISH ACKs the CONNACK. Our PUBACK then waits behind it for one extra fast poll (+0.5 s). This only happens when something changed in HA.</li>
+    <li><strong>Config-echo cycles</strong> still drain for 215–317 ms. Mosquitto holds the echo's PUBACK behind the forwarded copy until the device's delayed ACK. That was measured in the close-tail run, and it is rare.</li>
+    <li><strong>Three round trips at 500 ms</strong> (SYN, CONNECT, PUBLISH) remain on every cycle. That is the fast-poll quantization, not Nagle (§9).</li>
+  </ul>
+</section>
+
+<section id="verify">
+  <h2><span class="n">8</span>Verification</h2>
+  <p>The "today" values come from <code>logs/2026-09-27__mqtt_tail_close__*</code> (§2). The expected values are estimates from frame arithmetic, so the pass bars are set well short of them.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Where</th><th>Today</th><th>Expected</th><th>Pass</th></tr></thead>
+    <tbody>
+      <tr><td>UART, new <code>session …</code> line</td><td>—</td><td><code>new, subscribed</code> on the boot cycle, then <code>resumed, no subscribe</code></td><td>Subscribes only on boot and after a lost session</td></tr>
+      <tr><td>UART, <code>sent</code> → <code>close:</code> minus drain/stop/tail</td><td>0.92 s / 1.68 s</td><td>≈ 0.5 s</td><td>≤ 0.6 s on normal cycles</td></tr>
+      <tr><td>OTBR, downlink messages per normal session</td><td><span class="seq">64 60 64 60 65 60 901 60 60 60</span></td><td><span class="seq">64 60 64 [60] 64 60 60</span></td><td>No 117 B uplink and no ≥ 896 B downlink except on subscribe cycles</td></tr>
+      <tr><td>OTBR, data polls that fetched a frame</td><td>21 / 19</td><td>≈ 7–9</td><td>≤ 11</td></tr>
+      <tr><td>HA, rx median over ≥ 6 h</td><td>241.5 / 219.7 ms</td><td>~80–110 ms</td><td>≤ 150 ms</td></tr>
+      <tr><td>HA, aw median</td><td>860.9 / 835.1 ms</td><td>~680–730 ms</td><td>≤ 790 ms</td></tr>
+      <tr><td>HA, rt median</td><td>64.6 / 62.1 ms</td><td>lower (~12 fewer polls, 3 fewer data frames)</td><td>not higher</td></tr>
+      <tr><td>UART, sleeps cold per 150 s, windows with a publish</td><td>176 (median)</td><td>lower</td><td>not higher; windows without a publish stay at ~155</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Functional tests, all during the capture</h3>
+  <ol>
+    <li><strong>Change while asleep.</strong> Right after a cycle, change a number in HA (for example Humidity min change 2.0 → 2.1), and set it back after the next cycle. Each change must be applied on the next wake (<code>runtime config: 1 change(s) applied</code>), its echo must show in HA, and it must not be applied again on the cycles after that.</li>
+    <li><strong>OTA end to end.</strong> Stage with <code>tools/ota_push.py</code>, then click Install in HA while the device sleeps. The next healthy wake must start the session. Clear the staging afterwards and check that the install flag is clear.</li>
+    <li><strong>Broker restart.</strong> Restart the Mosquitto add-on between two cycles. The next connect should log <code>session resumed</code> (persistence reloaded). If it logs <code>new, subscribed</code> instead, the values must still be correct and the cycle after must be <code>resumed</code>.</li>
+    <li><strong>Device reboot.</strong> The OTA reboot covers this: the first cycle must subscribe even though the session is present, and the retained set must arrive.</li>
+  </ol>
+  <h3>Counting frames per session from the OTBR log</h3>
+  <pre>python3 - otbr.log &lt;&lt;'EOF'
+import re, sys, statistics as st
+from datetime import datetime
+R = re.compile(r"^(\S+) .*?(?:Rx data poll, src:0x2401, qed_msgs:(\d+)|(Received|Prepping indir tx) IPv6 TCP msg, len:(\d+).*?(?:from|to):0x2401)")
+sess, last_up = [], None
+for line in open(sys.argv[1], errors="replace"):
+    m = R.match(line)
+    if not m: continue
+    t = datetime.strptime(m[1], "%H:%M:%S.%f")
+    if m[3] == "Received":  # a session starts at the first uplink after &gt;5 s without one (the SYN)
+        if last_up is None or abs((t - last_up).total_seconds()) &gt; 5:
+            sess.append({"polls": 0, "down": []})
+        last_up = t
+    elif not sess: continue
+    elif m[2] is not None: sess[-1]["polls"] += int(m[2]) &gt; 0
+    else: sess[-1]["down"].append(int(m[4]))
+print("sessions", len(sess), "median frame-fetching polls", st.median(s["polls"] for s in sess))
+for s in sess[-5:]: print(s["polls"], *s["down"])
+EOF</pre>
+  <p class="muted">Replace <code>0x2401</code> if the child's RLOC16 has changed. Sessions are split at the first uplink after more than 5 s of silence, which is the SYN, not by uplink size: once a device PUBACK for a QoS-1 message exists, it is also 64 B. On the current log this gives the §2 numbers (142 sessions, median 21). The close-tail checks (<code>tools/otbr_close_tail.py</code>) should keep passing unchanged.</p>
+</section>
+
+<section id="follow">
+  <h2><span class="n">9</span>Follow-ups (not in this plan)</h2>
+  <ul>
+    <li><strong>Round-trip quantization.</strong> After the fix, a normal cycle still waits for three fast polls: SYN-ACK, CONNACK and PUBACK, each ready within a few ms but fetched up to 500 ms later. The close burst's mechanism (<code>onSessionClosing</code>, 40 ms) could cover these waits too. This is option D minus the ACK flush, since the delayed ACK no longer gates anything on a normal cycle. It is latency-only, with 1–2 empty polls per wait. Decide once the new numbers are in.</li>
+    <li><strong>The CONNACK arrives separately from its ACK in every session</strong> (<span class="seq">64 60 64</span>: SYN-ACK, bare ACK, CONNACK), which costs one frame (~11 ms of RX) per cycle. A likely cause is go-auth's authentication check. Its cache lasts 300 s ± 30 s, about one cycle, so it may often be cold. This is a hypothesis. The tcpdump from ticket question 1 would show the CONNACK latency.</li>
+    <li><strong>Ticket status.</strong> Once §8 passes, mark both <a href="fw-0003_ticket_mqtt_nagle.html"><code>fw-0003_ticket_mqtt_nagle.html</code></a> and <a href="fw-0004_ticket_retained_config_downlink.html"><code>fw-0004_ticket_retained_config_downlink.html</code></a> fixed. The retained-config ticket's options B–E (shorter topics, aliases, a generation topic, skipping the manifest) then only matter for subscribe cycles.</li>
+  </ul>
+</section>
+
+<section id="refs">
+  <h2><span class="n">10</span>References</h2>
+  <div class="refs">
+    <div class="ref"><a href="fw-0003_ticket_mqtt_nagle.html"><code>docs/tickets_and_plans/fw-0003_ticket_mqtt_nagle.html</code></a><span>The ticket this plan answers.</span></div>
+    <div class="ref"><a href="fw-0004_ticket_retained_config_downlink.html"><code>docs/tickets_and_plans/fw-0004_ticket_retained_config_downlink.html</code></a><span>Option A there is step 2 here.</span></div>
+    <div class="ref"><code>logs/2026-09-27__mqtt_tail_close__{uart,otbr,HA}</code><span>Variant split, frame counts, per-frame latency (§2).</span></div>
+    <div class="ref"><code>logs/2026-09-27__removed_csl__otbr.log</code><span>The ticket's two example cycles (§3 timeline).</span></div>
+    <div class="ref"><code>main/mqtt_sender.cpp:135, 166, 215–228, 247–255, 561, 617, 1357–1361</code><span><code>MqttCtx</code>, the RX buffer, the two discovery formats, the CONNECTED event, the client config, the subscribes.</span></div>
+    <div class="ref"><code>main/ota_updater.cpp:66–70, 300–325</code><span>OTA state that already carries over between cycles.</span></div>
+    <div class="ref"><code>managed_components/espressif__mqtt/mqtt_client.c:572, 2050, 2186</code><span>A persistent session needs an id; <code>session_present</code>; the outbox is cleared on stop.</span></div>
+    <div class="ref"><code>$IDF_PATH/components/lwip/lwip/src/include/lwip/priv/tcp_priv.h:100, 449</code><span>lwIP's Nagle test; an immediate ACK for every second segment.</span></div>
+    <div class="ref"><code>home-assistant/addons: mosquitto/rootfs/usr/share/tempio/mosquitto.gtpl</code><span>The add-on's broker config: persistence, queue limit, go-auth cache, include_dir.</span></div>
+    <div class="ref"><a href="fw-0002_plan_mqtt_close_tail.html"><code>docs/tickets_and_plans/fw-0002_plan_mqtt_close_tail.html</code></a><span>§10: the free-running poll timer; the close burst that §9 would reuse.</span></div>
+  </div>
+</section>
+
+</div>
+
+<script>
+(function () {
+  var KEY = "plan-mqtt-nagle";
+  var boxes = Array.prototype.slice.call(document.querySelectorAll(".step > input[type=checkbox]"));
+  var state = {};
+  try { state = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { state = {}; }
+  function render() {
+    var done = 0;
+    boxes.forEach(function (b) { b.closest(".step").classList.toggle("done", b.checked); if (b.checked) done++; });
+    var p = document.getElementById("progress");
+    if (p) p.textContent = done + " of " + boxes.length + " steps done";
+  }
+  boxes.forEach(function (b) {
+    b.checked = !!state[b.id];
+    b.addEventListener("change", function () {
+      state[b.id] = b.checked;
+      try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+      render();
+    });
+  });
+  render();
+})();
+</script>
+</body>
+</html>

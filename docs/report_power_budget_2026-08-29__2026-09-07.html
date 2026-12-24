@@ -1,0 +1,716 @@
+<title>Sleepy Sensor Power Budget</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=IBM+Plex+Serif:ital,wght@0,400;0,600;1,400&display=swap">
+<style>
+:root{
+  --paper:#F4F6F5; --surface:#FCFDFC; --surface-2:#EDF1EF;
+  --ink:#12201F; --ink-2:#33423F; --muted:#56635F; --rule:#D6DDDA; --rule-2:#C2CCC8;
+  --s1:#009899; --s2:#4450AF; --s3:#B27617; --s4:#387EC1; --s5:#A04666; --s6:#406500;
+  --critical:#A33A31; --accent:#0A6E6F;
+  --shadow:0 1px 2px rgba(18,32,31,.05),0 8px 24px -16px rgba(18,32,31,.28);
+  --sans:"IBM Plex Sans Condensed","Helvetica Neue",Arial,sans-serif;
+  --serif:"IBM Plex Serif",Georgia,"Times New Roman",serif;
+  --mono:"IBM Plex Mono",ui-monospace,"SFMono-Regular",Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){
+  :root:not([data-theme="light"]){
+    --paper:#12181A; --surface:#192123; --surface-2:#1F282A;
+    --ink:#E4EBE8; --ink-2:#C3CFCB; --muted:#93A29D; --rule:#2B3639; --rule-2:#3A4749;
+    --s1:#33A7A8; --s2:#5766C3; --s3:#BF8532; --s4:#4B8DCF; --s5:#AF5674; --s6:#4F731E;
+    --critical:#E28A82; --accent:#4FBDBE;
+    --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px -16px rgba(0,0,0,.7);
+  }
+}
+:root[data-theme="dark"]{
+  --paper:#12181A; --surface:#192123; --surface-2:#1F282A;
+  --ink:#E4EBE8; --ink-2:#C3CFCB; --muted:#93A29D; --rule:#2B3639; --rule-2:#3A4749;
+  --s1:#33A7A8; --s2:#5766C3; --s3:#BF8532; --s4:#4B8DCF; --s5:#AF5674; --s6:#4F731E;
+  --critical:#E28A82; --accent:#4FBDBE;
+  --shadow:0 1px 2px rgba(0,0,0,.4),0 8px 24px -16px rgba(0,0,0,.7);
+}
+*{box-sizing:border-box}
+body{background:var(--paper);color:var(--ink);font-family:var(--serif);font-size:16px;line-height:1.62;
+  -webkit-font-smoothing:antialiased;padding:0 24px 96px}
+.wrap{max-width:1080px;margin:0 auto}
+.prose{max-width:68ch}
+h1,h2,h3{font-family:var(--sans);text-wrap:balance;margin:0}
+h1{font-size:clamp(34px,5.2vw,54px);font-weight:700;line-height:1.04;letter-spacing:-.015em}
+h2{font-size:26px;font-weight:600;letter-spacing:-.005em;line-height:1.2}
+h3{font-size:17px;font-weight:600;letter-spacing:.01em}
+p{margin:0}
+a{color:var(--accent);text-decoration-thickness:1px;text-underline-offset:2px}
+a:focus-visible,button:focus-visible{outline:2px solid var(--accent);outline-offset:3px;border-radius:2px}
+.eyebrow{font-family:var(--sans);font-size:12px;font-weight:600;letter-spacing:.16em;
+  text-transform:uppercase;color:var(--muted)}
+.mono{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.num{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:.92em}
+
+/* ---- identification block ---- */
+header{padding:64px 0 40px;border-bottom:2px solid var(--ink);margin-bottom:0}
+.hgrid{display:flex;flex-direction:column;gap:22px}
+.subtitle{font-size:19px;color:var(--ink-2);max-width:60ch;font-style:italic}
+.cond{display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));
+  gap:0;border-top:1px solid var(--rule);margin-top:12px}
+.cond div{padding:12px 16px 12px 0;border-bottom:1px solid var(--rule)}
+.cond dt{font-family:var(--sans);font-size:11px;font-weight:600;letter-spacing:.11em;
+  text-transform:uppercase;color:var(--muted);margin-bottom:3px}
+.cond dd{margin:0;font-family:var(--mono);font-size:13.5px;font-variant-numeric:tabular-nums;color:var(--ink)}
+
+section{padding:56px 0;border-bottom:1px solid var(--rule)}
+section:last-of-type{border-bottom:0}
+.shead{display:flex;flex-direction:column;gap:8px;margin-bottom:28px}
+
+/* ---- budget bar ---- */
+.bar-figure{display:flex;flex-direction:column;gap:0;margin:8px 0 4px}
+.bar{display:flex;height:74px;gap:2px;position:relative}
+.seg{position:relative;border:0;padding:0;cursor:default;min-width:3px;
+  transition:filter .14s ease;background:var(--sc)}
+.seg:first-child{border-radius:4px 0 0 4px}
+.seg:last-child{border-radius:0 4px 4px 0}
+.seg:hover,.seg:focus-visible{filter:brightness(1.1)}
+.seg.est{background:
+  repeating-linear-gradient(135deg,var(--sc) 0 6px,color-mix(in srgb,var(--sc) 55%,var(--surface)) 6px 12px)}
+.axis{position:relative;height:38px;margin-top:6px;border-top:1px solid var(--rule-2)}
+.tick{position:absolute;top:0;transform:translateX(-50%);padding-top:7px;
+  font-family:var(--mono);font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums;white-space:nowrap}
+.tick::before{content:"";position:absolute;top:0;left:50%;width:1px;height:5px;background:var(--rule-2)}
+.tick.start{transform:none}
+.tick.start::before{left:0}
+.tick.end{color:var(--ink);font-weight:500;transform:translateX(-100%)}
+.tick.end::before{left:auto;right:0}
+.legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(212px,1fr));gap:14px 26px;margin-top:26px}
+.lg{display:grid;grid-template-columns:12px 1fr;gap:11px;align-items:start}
+.sw{width:12px;height:12px;border-radius:2px;margin-top:5px;background:var(--sc)}
+.sw.est{background:repeating-linear-gradient(135deg,var(--sc) 0 3px,color-mix(in srgb,var(--sc) 45%,var(--surface)) 3px 6px)}
+.lg b{font-family:var(--sans);font-size:14.5px;font-weight:600;display:block;letter-spacing:.005em}
+.lg span{font-family:var(--mono);font-size:12.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+#tip{position:fixed;pointer-events:none;opacity:0;transition:opacity .12s;z-index:50;
+  background:var(--ink);color:var(--paper);padding:9px 12px;border-radius:4px;font-family:var(--mono);
+  font-size:12px;line-height:1.5;box-shadow:var(--shadow);max-width:250px;font-variant-numeric:tabular-nums}
+#tip b{font-family:var(--sans);font-size:13px;display:block;margin-bottom:2px}
+
+/* ---- tables ---- */
+.scroll{overflow-x:auto;margin:0 -4px;padding:0 4px}
+table{border-collapse:collapse;width:100%;min-width:720px;font-size:14px}
+caption{text-align:left;font-family:var(--sans);font-size:12px;letter-spacing:.11em;text-transform:uppercase;
+  color:var(--muted);padding-bottom:10px;font-weight:600}
+th,td{padding:9px 14px 9px 0;text-align:left;vertical-align:top}
+thead th{font-family:var(--sans);font-size:11px;font-weight:600;letter-spacing:.09em;text-transform:uppercase;
+  color:var(--muted);border-bottom:1px solid var(--ink-2);padding-bottom:8px;white-space:nowrap}
+tbody td{border-bottom:1px solid var(--rule)}
+.r{text-align:right;font-family:var(--mono);font-variant-numeric:tabular-nums;white-space:nowrap}
+.mod{font-family:var(--sans);font-weight:600;font-size:13px;white-space:nowrap}
+.src{color:var(--muted);font-size:12.5px;font-family:var(--mono)}
+.hi{font-weight:600}
+tr.sub td{border-top:1px solid var(--ink-2);border-bottom:0;padding-top:11px;font-weight:600;
+  font-family:var(--sans);background:transparent}
+tr.sub td.r{font-family:var(--mono)}
+tr.est td{background:var(--surface-2)}
+tr.total td{border-top:2px solid var(--ink);border-bottom:0;padding-top:12px;font-size:15px;font-weight:600;
+  font-family:var(--sans)}
+tr.total td.r{font-family:var(--mono);font-size:16px}
+.chip{display:inline-block;font-family:var(--sans);font-size:10.5px;font-weight:600;letter-spacing:.07em;
+  text-transform:uppercase;padding:2px 7px;border-radius:3px;border:1px solid currentColor;white-space:nowrap}
+.chip.fit{color:var(--s4)}
+.chip.anc{color:var(--muted)}
+
+/* ---- matrix ---- */
+.mx{border-collapse:collapse;min-width:520px;font-family:var(--mono);font-size:14px}
+.mx th{font-family:var(--sans);font-size:11px;letter-spacing:.09em;text-transform:uppercase;color:var(--muted);
+  border-bottom:1px solid var(--ink-2);padding:0 14px 8px 0;font-weight:600}
+.mx tbody th{border-bottom:1px solid var(--rule);padding:10px 16px 10px 0;text-align:left;white-space:nowrap;
+  font-family:var(--mono);font-size:13.5px;text-transform:none;letter-spacing:0;color:var(--ink);font-weight:500}
+.mx td{padding:10px 14px 10px 0;border-bottom:1px solid var(--rule);text-align:right;
+  font-variant-numeric:tabular-nums}
+.mx td.no{color:var(--critical);font-family:var(--sans);font-size:11.5px;font-weight:600;
+  letter-spacing:.06em;text-transform:uppercase}
+.mx td.pick{font-weight:600;color:var(--ink);position:relative}
+.mx td.pick::after{content:"";position:absolute;inset:4px -4px 4px auto;width:calc(100% + 8px);
+  border:1px solid var(--s4);border-radius:3px;pointer-events:none}
+
+/* ---- findings ---- */
+.finds{display:flex;flex-direction:column;gap:0;counter-reset:f}
+.find{display:grid;grid-template-columns:minmax(96px,112px) 1fr;gap:0 28px;
+  padding:22px 0;border-bottom:1px solid var(--rule)}
+.find:last-child{border-bottom:0}
+.mag{font-family:var(--mono);font-size:15px;font-weight:500;color:var(--s4);
+  font-variant-numeric:tabular-nums;padding-top:2px;line-height:1.3}
+.mag small{display:block;font-family:var(--sans);font-size:10.5px;letter-spacing:.09em;text-transform:uppercase;
+  color:var(--muted);font-weight:600;margin-top:3px}
+.find h3{margin-bottom:5px}
+.find p{color:var(--ink-2);max-width:64ch;font-size:15.5px}
+.find p + p{margin-top:9px}
+
+.callout{background:var(--surface);border:1px solid var(--rule);border-left:3px solid var(--s4);
+  border-radius:3px;padding:20px 24px;margin-top:26px;box-shadow:var(--shadow)}
+.callout p{font-size:15.5px;color:var(--ink-2);max-width:64ch}
+.callout p+p{margin-top:10px}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(168px,1fr));gap:0;margin:26px 0 0;
+  border-top:1px solid var(--rule)}
+.stats div{padding:16px 20px 16px 0;border-bottom:1px solid var(--rule)}
+.stats dt{font-family:var(--sans);font-size:11px;font-weight:600;letter-spacing:.1em;text-transform:uppercase;
+  color:var(--muted);margin-bottom:5px}
+.stats dd{margin:0;font-family:var(--mono);font-size:21px;font-variant-numeric:tabular-nums;color:var(--ink);
+  line-height:1.25}
+.stats dd small{display:block;font-size:12px;color:var(--muted);margin-top:4px;line-height:1.45}
+ul.notes{margin:20px 0 0;padding-left:20px;color:var(--ink-2);max-width:66ch}
+ul.notes li{margin-bottom:9px}
+ul.notes li::marker{color:var(--muted)}
+code{font-family:var(--mono);font-size:.9em;background:var(--surface-2);padding:1px 5px;border-radius:3px}
+footer{padding:44px 0 0;color:var(--muted);font-size:13.5px;max-width:78ch}
+footer a{color:var(--muted)}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
+@media (max-width:640px){
+  .find{grid-template-columns:1fr;gap:10px}
+  .bar{height:56px}
+  header{padding-top:44px}
+}
+/* ---- generated additions, regenerated every run ---- */
+.chip.gs{color:var(--s5)}
+tr.gs td{background:color-mix(in srgb,var(--s5) 7%,transparent)}
+
+.effchart{width:100%;height:auto;display:block;margin:6px 0 0;overflow:visible}
+.effchart .gl{stroke:var(--rule);stroke-width:1}
+.effchart .curve{fill:none;stroke:var(--s1);stroke-width:2;stroke-linejoin:round;stroke-linecap:round}
+.effchart .op{fill:var(--s1);stroke:var(--surface);stroke-width:2}
+.effchart .ax{fill:var(--muted);font-family:var(--mono);font-size:10.5px}
+.effchart .opl{fill:var(--ink);font-family:var(--mono);font-size:10.5px;font-weight:500}
+.effchart .dim{fill:var(--rule-2)}
+.retract{border-left:3px solid var(--critical)}
+.retract b{color:var(--critical)}
+</style>
+<div class="wrap">
+<header>
+  <div class="hgrid">
+    <div class="eyebrow">OpenThread sleepy sensor &middot; Power accounting &middot; Rev E</div>
+    <h1>Where the 565&thinsp;&micro;A goes</h1>
+    <p class="subtitle">A component-level reconciliation of measured battery drain against
+      datasheet currents and on-device telemetry. 52&thinsp;% is anchored to published
+      figures, 32&thinsp;% rests on two stated guesses, and the last
+      16&thinsp;% is a residual that absorbs every error in the other two.</p>
+    <dl class="cond">
+      <div><dt>Window</dt><dd>2026-08-29 05:00 &rarr;<br>2026-09-07 09:36 UTC</dd></div>
+      <div><dt>Duration</dt><dd>220.61 h &middot; 9.19 d</dd></div>
+      <div><dt>Publish cycles</dt><dd>3391 @ 234.2 s</dd></div>
+      <div><dt>LP poll period</dt><dd>20.3442 s</dd></div>
+      <div><dt>sensor_samples</dt><dd>4</dd></div>
+      <div><dt>TX power</dt><dd>20 dBm (constant)</dd></div>
+      <div><dt>Pack</dt><dd>3200 mAh @ 3.931 V</dd></div>
+      <div><dt>Board</dt><dd>XIAO ESP32-C6FH4</dd></div>
+      <div><dt>boot_count</dt><dd>272 &mdash; no reboot, no OTA</dd></div>
+    </dl>
+  </div>
+</header>
+
+<section>
+  <div class="shead">
+    <div class="eyebrow">Figure 1 &middot; Average battery current, 565 &micro;A total</div>
+    <h2>Every term now carries a number &mdash; two of them guessed</h2>
+  </div>
+  <div class="bar-figure">
+    <div class="bar" id="bar" role="group"
+      aria-label="Stacked bar of average battery current: radio 214.5 microamps, HP core 61.6, board sensor and instrumentation 17.7, LP core 146.8 from a guessed 9 milliamp active current, light-sleep floor 31.3 from a guessed 35 microamp floor, and pack self-discharge 93.2 as the balancing residual, totalling 565 microamps.">
+      <div class="seg" style="--sc:var(--s1);width:37.970%" tabindex="0"
+        data-n="Radio 802.15.4" data-v="214.53 &micro;A &middot; 38.0 %"
+        data-d="TX 113.43 + RX 101.10<br>0.20 % duty at 305 / 74 mA"></div>
+      <div class="seg" style="--sc:var(--s2);width:10.895%" tabindex="0"
+        data-n="HP core" data-v="61.56 &micro;A &middot; 10.9 %"
+        data-d="498 ms/cycle CPU-active,<br>radio idle, 27&ndash;38 mA"></div>
+      <div class="seg" style="--sc:var(--s3);width:3.134%" tabindex="0"
+        data-n="Board, sensor, instrumentation" data-v="17.71 &micro;A &middot; 3.1 %"
+        data-d="divider 9.78, static leak 7.30,<br>SHT4x 0.58, RF switch + LED 0.06"></div>
+      <div class="seg est" style="--sc:var(--s5);width:25.976%" tabindex="0"
+        data-n="LP core (9 mA guess)" data-v="146.76 &micro;A &middot; 26.0 %"
+        data-d="poll spin 136.7 + heater spin 10.1<br>1.82 % duty at a GUESSED 9 mA"></div>
+      <div class="seg est" style="--sc:var(--s6);width:5.537%" tabindex="0"
+        data-n="SoC light-sleep floor (35 &micro;A guess)" data-v="31.28 &micro;A &middot; 5.5 %"
+        data-d="C6 DS T5-11 optimised tier,<br>100 % duty"></div>
+      <div class="seg est" style="--sc:var(--s4);width:16.489%" tabindex="0"
+        data-n="Pack self-discharge (residual)" data-v="93.16 &micro;A &middot; 16.5 %"
+        data-d="whatever balances the budget<br>= 2.13 %/month"></div>
+    </div>
+    <div class="axis">
+      <span class="tick start" style="left:0%">0</span>
+      <span class="tick" style="left:17.70%">100</span>
+      <span class="tick" style="left:35.40%">200</span>
+      <span class="tick" style="left:53.10%">300</span>
+      <span class="tick" style="left:70.80%">400</span>
+      <span class="tick" style="left:88.50%">500</span>
+      <span class="tick end" style="left:100%">565 &micro;A</span>
+    </div>
+    <div class="legend">
+      <div class="lg"><span class="sw" style="--sc:var(--s1)"></span>
+        <div><b>Radio 802.15.4</b><span>214.53 &micro;A &middot; 38.0 % &middot; anchored</span></div></div>
+      <div class="lg"><span class="sw" style="--sc:var(--s2)"></span>
+        <div><b>HP core</b><span>61.56 &micro;A &middot; 10.9 % &middot; anchored</span></div></div>
+      <div class="lg"><span class="sw" style="--sc:var(--s3)"></span>
+        <div><b>Board, sensor, instr.</b><span>17.71 &micro;A &middot; 3.1 % &middot; anchored</span></div></div>
+      <div class="lg"><span class="sw est" style="--sc:var(--s5)"></span>
+        <div><b>LP core</b><span>146.76 &micro;A &middot; 26.0 % &middot; 9 mA guess</span></div></div>
+      <div class="lg"><span class="sw est" style="--sc:var(--s6)"></span>
+        <div><b>Light-sleep floor</b><span>31.28 &micro;A &middot; 5.5 % &middot; 35 &micro;A guess</span></div></div>
+      <div class="lg"><span class="sw est" style="--sc:var(--s4)"></span>
+        <div><b>Pack self-discharge</b><span>93.16 &micro;A &middot; 16.5 % &middot; residual</span></div></div>
+    </div>
+  </div>
+  <p class="prose" style="margin-top:30px;color:var(--ink-2)">Hatching marks the three segments that
+    rest on something other than a datasheet reading. Two are stated guesses &mdash;
+    <code>LP_ACTIVE_CURRENT_UA</code> at <b>9 mA</b> and the light-sleep floor at
+    <b>35 &micro;A</b> &mdash; and the third, pack self-discharge, is now a pure residual: whatever
+    balances the budget once everything else is fixed. See <a href="#tradeoff">Table 2</a> for why
+    that makes it the weakest number here, not the strongest.</p>
+</section>
+
+<section id="dcdc">
+  <div class="shead">
+    <div class="eyebrow">Figure 2 &middot; Regulator efficiency</div>
+    <h2>The buck converter is not where the power goes</h2>
+    <p class="prose" style="color:var(--ink-2)">Every rail-side figure has to cross the SGM6029C to
+      reach the battery. The curve below is digitised from the datasheet's own
+      <i>SGM6029C PSM Efficiency vs. Load Current</i> plot at V<sub>OUT</sub>&nbsp;=&nbsp;3.3&nbsp;V,
+      interpolated between its 3.8&nbsp;V and 4.2&nbsp;V traces for our 3.931&nbsp;V pack. It is
+      flatter and higher than a light-load buck deserves to be: <b>91&ndash;96&nbsp;% across three
+      decades</b>, because at 3.931&nbsp;V in and 3.3&nbsp;V out the converter is barely stepping
+      down at all.</p>
+  </div>
+  <svg viewBox="0 0 640 232" class="effchart" role="img"
+  aria-label="Efficiency of the SGM6029C at 3.3 volts out and 3.931 volts in, rising from 93.9 percent at 1 milliamp to a peak near 96 percent around 200 milliamps and falling to 91.1 percent at 1 amp.">
+  <g><line class="gl" x1="64.0" y1="34" x2="64.0" y2="196"/><text class="ax" x="64.0" y="212" text-anchor="middle">1 mA</text><line class="gl" x1="246.7" y1="34" x2="246.7" y2="196"/><text class="ax" x="246.7" y="212" text-anchor="middle">10 mA</text><line class="gl" x1="429.3" y1="34" x2="429.3" y2="196"/><text class="ax" x="429.3" y="212" text-anchor="middle">100 mA</text><line class="gl" x1="612.0" y1="34" x2="612.0" y2="196"/><text class="ax" x="612.0" y="212" text-anchor="middle">1 A</text><line class="gl" x1="64" y1="196.0" x2="612" y2="196.0"/><text class="ax" x="55" y="199.5" text-anchor="end">90 %</text><line class="gl" x1="64" y1="149.7" x2="612" y2="149.7"/><text class="ax" x="55" y="153.2" text-anchor="end">92 %</text><line class="gl" x1="64" y1="103.4" x2="612" y2="103.4"/><text class="ax" x="55" y="106.9" text-anchor="end">94 %</text><line class="gl" x1="64" y1="57.1" x2="612" y2="57.1"/><text class="ax" x="55" y="60.6" text-anchor="end">96 %</text></g>
+  <polyline class="curve" points="64.12,105.31 119.05,121.75 151.18,116.84 173.97,120.12 191.65,121.88 206.10,119.75 218.32,109.05 228.90,111.07 238.23,115.87 246.58,113.79 254.13,109.66 261.03,110.16 267.37,108.59 273.24,113.09 278.71,111.33 283.82,111.73 288.63,117.08 293.16,117.40 297.44,120.98 301.50,122.68 356.43,86.58 388.56,69.79 411.35,66.09 429.04,63.59 443.48,61.31 455.70,60.08 466.28,58.37 475.61,56.58 483.96,57.51 491.51,57.87 498.41,56.12 504.75,60.08 510.62,63.30 516.09,66.56 521.20,69.75 526.00,73.32 530.53,75.39 534.82,76.82 538.88,78.61 548.22,84.50 556.57,91.61 564.12,99.44 571.01,107.99 577.35,116.67 583.23,125.31 588.69,132.50 593.81,136.59 598.61,142.04 603.14,149.27 607.43,160.87 611.49,169.56"/>
+  <circle class="op" cx="340.2" cy="97.3" r="4.5"/><text class="opl" x="346.2" y="86.3" text-anchor="start">HP CPU &middot; 94.3 %</text><circle class="op" cx="405.4" cy="67.0" r="4.5"/><text class="opl" x="411.4" y="81.0" text-anchor="start">Radio RX &middot; 95.6 %</text><circle class="op" cx="517.8" cy="67.6" r="4.5"/><text class="opl" x="510.8" y="56.6" text-anchor="end">Radio TX &middot; 95.5 %</text>
+  <text class="ax" x="64" y="22">Efficiency &middot; SGM6029C, V<tspan baseline-shift="sub" font-size="8">OUT</tspan> = 3.3 V, V<tspan baseline-shift="sub" font-size="8">IN</tspan> = 3.931 V (interpolated)</text>
+  <text class="ax dim" x="612" y="212" text-anchor="end">Load current, log scale</text>
+</svg>
+  <ul class="notes">
+    <li>Power-save mode is confirmed by the measurement itself, not assumed: forced-PWM would draw
+      <span class="num">8.5 mA</span> of quiescent current, fifteen times the entire measured budget.</li>
+    <li>Below 1 mA the datasheet stops plotting. Sub-milliamp terms are converted at the
+      93.9 % plateau &mdash; load-proportional losses only &mdash; because the regulator's
+      own <span class="num">2.8 &micro;A</span> quiescent draw is booked once, in the static-leakage row.
+      This is the least certain assumption on the page: a PFM converter's per-pulse overhead does not
+      scale perfectly, so the true figure at a 60&ndash;100 &micro;A load is somewhat lower.</li>
+    <li>Total conversion loss across every rail-side term: <span class="num">13.1 &micro;A</span>,
+      or 2.3 % of the budget.</li>
+  </ul>
+</section>
+
+<section>
+  <div class="shead">
+    <div class="eyebrow">Table 1 &middot; Electrical characteristics</div>
+    <h2>Anchored terms</h2>
+    <p class="prose" style="color:var(--ink-2)">Duty cycles from on-device telemetry over the window;
+      currents from published datasheets. Two current columns because the datasheets specify 3.3 V rail
+      current while the measurement is battery-side; the &eta; column is read from Figure 2 at each
+      term's own instantaneous load, and the regulator's own quiescent draw is counted once, in the
+      static-leakage row.</p>
+  </div>
+  <div class="scroll">
+  <table>
+    <thead><tr>
+      <th>Module</th><th>Component</th><th class="r">Duty</th><th class="r">I when on</th>
+      <th class="r">&micro;A @3V3</th><th class="r">&eta;</th><th class="r">&micro;A @batt</th><th>Source</th>
+    </tr></thead>
+    <tbody>
+      <tr><td class="mod">Radio</td><td>802.15.4 TX @ 20 dBm</td><td class="r">0.0423 %</td><td class="r">305 mA</td><td class="r">129.10</td><td class="r">95.5 %</td><td class="r hi">113.43</td><td class="src">C6 DS T5-9 &times; 99.13 ms/cy</td></tr><tr><td class="mod">Radio</td><td>802.15.4 RX / listen</td><td class="r">0.1555 %</td><td class="r">74 mA</td><td class="r">115.10</td><td class="r">95.6 %</td><td class="r hi">101.10</td><td class="src">C6 DS T5-9 &times; 364.28 ms/cy</td></tr><tr><td class="mod">HP core</td><td>CPU active, radio idle</td><td class="r">0.2127 %</td><td class="r">27&ndash;38 mA</td><td class="r">69.12</td><td class="r">94.3 %</td><td class="r hi">61.56</td><td class="src">C6 DS T5-10 &times; 498.10 ms/cy</td></tr><tr><td class="mod">SHT4x</td><td>Measurement, 4 &times; 8.3 ms</td><td class="r">0.1632 %</td><td class="r">320 &micro;A</td><td class="r">0.52</td><td class="r">93.9 %</td><td class="r hi">0.47</td><td class="src">SHT4x DS Table 4</td></tr><tr><td class="mod">SHT4x</td><td>Idle</td><td class="r">100 %</td><td class="r">80 nA</td><td class="r">0.08</td><td class="r">93.9 %</td><td class="r hi">0.07</td><td class="src">SHT4x DS Table 4</td></tr><tr><td class="mod">SHT4x</td><td>Heater pulse <code>0x24</code>, 110 mW / 0.1 s</td><td class="r">0.0001 %</td><td class="r">33 mA</td><td class="r">0.04</td><td class="r">94.3 %</td><td class="r hi">0.03</td><td class="src">0.98 runs/day</td></tr><tr><td class="mod">Board</td><td>FM8625H RF switch (Q3, GPIO3)</td><td class="r">0.4106 %</td><td class="r">10 &micro;A</td><td class="r">0.04</td><td class="r">93.9 %</td><td class="r hi">0.04</td><td class="src">I<sub>DD</sub> unverified</td></tr><tr><td class="mod">Board</td><td>User LED D4 yellow (R18, 1.5 k&#8486;)</td><td class="r">0.0021 %</td><td class="r">0.87 mA</td><td class="r">0.02</td><td class="r">93.9 %</td><td class="r hi">0.02</td><td class="src">schematic sheet 4/5</td></tr>
+      <tr><td class="mod">Instr.</td><td>Battery divider 200.2k + 201.7k</td><td class="r">100 %</td>
+        <td class="r">9.78 &micro;A</td><td class="r">&mdash;</td><td class="r">&mdash;</td>
+        <td class="r hi">9.78</td><td class="src">device_config.yaml</td></tr>
+      <tr><td class="mod">Board</td><td>Static leakage D1 / D3 / Q1&ndash;Q3 / regulator I<sub>q</sub></td>
+        <td class="r">100 %</td><td class="r">7.30 &micro;A</td><td class="r">&mdash;</td>
+        <td class="r">&mdash;</td><td class="r hi">7.30</td>
+        <td class="src">14.3 &micro;A XIAO deep-sleep &minus; 7 &micro;A C6</td></tr>
+      <tr class="sub"><td></td><td>Anchored subtotal <span class="chip anc">datasheet</span></td>
+        <td class="r"></td><td class="r"></td><td class="r">314.02</td><td class="r"></td>
+        <td class="r">293.79</td><td class="src">52 % of measured</td></tr>
+      <tr class="gs"><td class="mod">SoC</td><td>Light-sleep floor <span class="chip gs">guess</span></td>
+        <td class="r">100 %</td><td class="r">35 &micro;A</td><td class="r">35.00</td>
+        <td class="r">93.9 %</td><td class="r hi">31.28</td>
+        <td class="src">C6 DS T5-11 optimised tier</td></tr>
+      <tr class="gs"><td class="mod">LP core</td><td>SHT4x poll spin, ss=4 <span class="chip gs">guess</span></td>
+        <td class="r">1.6909 %</td><td class="r">9 mA</td>
+        <td class="r">152.18</td><td class="r">93.5 %</td>
+        <td class="r hi">136.69</td>
+        <td class="src">344 ms per 20.34 s poll</td></tr>
+      <tr class="gs"><td class="mod">LP core</td><td>Heater cooldown + RH settle spin <span class="chip gs">guess</span></td>
+        <td class="r">0.1247 %</td><td class="r">9 mA</td>
+        <td class="r">11.22</td><td class="r">93.5 %</td>
+        <td class="r hi">10.08</td>
+        <td class="src">~110 s busy-wait per run</td></tr>
+      <tr class="sub"><td></td><td>LP subtotal <span class="chip gs">9 mA guess</span></td>
+        <td class="r"></td><td class="r"></td><td class="r">163.40</td>
+        <td class="r"></td><td class="r">146.76</td>
+        <td class="src">26 % of measured</td></tr>
+      <tr class="est"><td class="mod">Pack</td><td>18650 self-discharge <span class="chip fit">residual</span></td>
+        <td class="r">100 %</td><td class="r">&mdash;</td><td class="r">&mdash;</td><td class="r">&mdash;</td>
+        <td class="r hi">93.16</td>
+        <td class="src">balances the budget = 2.13 %/month</td></tr>
+      <tr class="total"><td></td><td>Measured (etalon voltage fit)</td><td class="r"></td><td class="r"></td>
+        <td class="r"></td><td class="r"></td><td class="r">565.00</td>
+        <td class="src">battery_power_from_history.py</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section id="tradeoff">
+  <div class="shead">
+    <div class="eyebrow">Table 2 &middot; The last free term</div>
+    <h2>Pinning two guesses turns the third into a residual</h2>
+    <p class="prose" style="color:var(--ink-2)">With <code>LP_ACTIVE_CURRENT_UA</code> at 9 mA and
+      <code>SLEEP_CURRENT_UA</code> at 35 &micro;A, the budget has no free parameters left. Pack
+      self-discharge is simply whatever closes it &mdash; <b>93.2 &micro;A, or
+      2.13 %/month</b> against the raw measurement, 32.2 &micro;A
+      (0.73 %/month) against the temperature-corrected one. Both land inside the
+      published 1&ndash;3 %/month band for an 18650.</p>
+  </div>
+  <div class="callout retract">
+    <p><b>That agreement is not evidence.</b> Self-discharge is no longer being estimated &mdash; it
+      is the arithmetic remainder, so it absorbs every error anywhere else in the budget: the 9 mA
+      guess, the 35 &micro;A guess, the SHT4x heater's assumed 110 s busy-wait, the awake-phase
+      currents, the pack's assumed 3200 mAh. Landing in a plausible band tells you the errors happen
+      to sum to something plausible, not that any individual term is right.</p>
+    <p>Read it the other way round and it is useful: <b>if the pack's real self-discharge were ever
+      measured, the residual would become a check on the two guesses instead of a free variable.</b>
+      That is the single measurement that would do the most for this model &mdash; more than probing
+      the LP core, because it needs no instrumentation at all, just a charged pack left disconnected
+      for a week with its open-circuit voltage logged.</p>
+  </div>
+
+  <h3 style="margin-top:38px;margin-bottom:8px">How much the floor guess matters</h3>
+  <p class="prose" style="color:var(--ink-2)">The floor is pinned at the datasheet's optimised tier,
+    but it is a guess, and the residual moves with it. Every alternative below except the 180 &micro;A
+    tier still lands in a defensible place, which is exactly why the closure above cannot be treated
+    as a validation.</p>
+  <div class="scroll">
+  <table class="mx" style="margin-top:16px">
+    <caption>Implied self-discharge if the light-sleep floor were something else</caption>
+    <thead><tr><th>Light-sleep floor</th>
+      <th style="text-align:right">vs 565 &micro;A measured</th>
+      <th style="text-align:right">vs 504 &micro;A temperature-corrected</th></tr></thead>
+    <tbody>
+      <tr><th>35 &micro;A &middot; pinned</th><td class="pick">93.2 &micro;A &middot; 2.13 %/mo</td><td>32.2 &micro;A &middot; 0.73 %/mo</td></tr><tr><th>60 &micro;A</th><td>70.8 &micro;A &middot; 1.62 %/mo</td><td>9.8 &micro;A &middot; 0.22 %/mo</td></tr><tr><th>100 &micro;A</th><td>35.1 &micro;A &middot; 0.80 %/mo</td><td class="no">impossible</td></tr><tr><th>180 &micro;A</th><td class="no">impossible</td><td class="no">impossible</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <ul class="notes">
+    <li>The 180 &micro;A datasheet tier stays impossible either way &mdash; it alone would cost
+      161 &micro;A at the battery, more than the 271 &micro;A that
+      is left after the anchored terms.</li>
+    <li>35 &micro;A is also optimistic in one specific way: the datasheet row assumes all GPIOs
+      high-impedance and says nothing about an LP core running its own timer and LP_I2C
+      continuously, which this firmware does.</li>
+  </ul>
+</section>
+
+<section>
+  <div class="shead">
+    <div class="eyebrow">Measurement confidence</div>
+    <h2>How far the 565 &micro;A can be trusted</h2>
+  </div>
+  <p class="prose" style="color:var(--ink-2)">The published figure was re-derived independently rather
+    than taken on trust: ordinary least squares on the reported <code>battery</code> percentage, with the
+    confidence interval from a 24-hour residual block bootstrap over 2000 replications.</p>
+  <dl class="stats">
+    <div><dt>Etalon voltage fit</dt><dd>0.565 mA<small>prior session, voltage&rarr;% curve</small></dd></div>
+    <div><dt>Independent OLS refit</dt><dd>0.600 mA<small>this analysis, battery % direct</small></dd></div>
+    <div><dt>95 % interval</dt><dd>&plusmn;0.077 mA<small>24 h residual block bootstrap</small></dd></div>
+    <div><dt>Temperature-corrected</dt><dd>0.504 mA<small>window cooled 9.4 K end to end</small></dd></div>
+    <div><dt>Signal over window</dt><dd>28 mV<small>3.951 &rarr; 3.923 V across 9.19 days</small></dd></div>
+    <div><dt>Intra-day ripple</dt><dd>20&ndash;24 mV<small>thermal + load, every single day</small></dd></div>
+    <div><dt>Reported quantum</dt><dd>0.275 pp<small>2 mV &mdash; ~14 levels across the window</small></dd></div>
+  </dl>
+  <ul class="notes">
+    <li><b>The window-level number holds.</b> The two independent fits agree to within 6 %, and the
+      &plusmn;0.077 mA interval is nowhere near wide enough to explain a 93 &micro;A gap.</li>
+    <li><b>Nothing below window resolution survives.</b> Per-day discharge rates inside this window range
+      from <span class="num">&minus;0.36 mA</span> to <span class="num">+3.33 mA</span> &mdash; on one day
+      the pack apparently charges itself. With the whole nine-day signal at 28 mV and daily ripple at
+      20&ndash;24 mV, any day-resolution analysis is measuring weather, not discharge.</li>
+    <li><b>One systematic the bootstrap cannot see</b> is the pack's assumed 3200 mAh &mdash; and it
+      does <i>not</i> move everything by the same fraction. See
+      <a href="#capacity">Capacity sensitivity</a>.</li>
+  </ul>
+</section>
+
+<section id="temperature">
+  <div class="shead">
+    <div class="eyebrow">Temperature</div>
+    <h2>The window seat cuts both ways</h2>
+    <p class="prose" style="color:var(--ink-2)">The device and its pack sit by a window, so sun
+      drives the enclosure to 47 &deg;C and back. That does two entirely different things, and they
+      pull in opposite directions: one corrupts the <i>measurement</i>, the other is <i>real energy</i>
+      leaving the cell. There is no sensor on the battery, but the SHT4x is in the same enclosure and
+      serves as a proxy.</p>
+  </div>
+
+  <h3 style="margin-bottom:8px">Effect A &mdash; warmth inflates the reading</h3>
+  <p class="prose" style="color:var(--ink-2)">A cell's open-circuit voltage moves with temperature.
+    Regressing pack voltage on time <i>and</i> ambient temperature across five multi-day windows
+    measures that coupling directly on this device:</p>
+  <div class="scroll">
+  <table class="mx" style="margin-top:16px">
+    <caption>Voltage&ndash;temperature coupling, fitted per window</caption>
+    <thead><tr><th>Window</th><th style="text-align:right">Mean pack V</th>
+      <th style="text-align:right">Coefficient</th><th style="text-align:right">ppm/K</th>
+      <th style="text-align:right">Ambient trend</th><th style="text-align:right">Effect on result</th></tr></thead>
+    <tbody>
+      <tr><th>08-06 &rarr; 08-10</th><td>4024 mV</td><td>+0.075 mV/K</td><td>18.6</td><td>+0.95 K</td><td>+0.4 %</td></tr>
+      <tr><th>08-10 &rarr; 08-13</th><td>4010 mV</td><td>+0.083 mV/K</td><td>20.7</td><td>+12.68 K</td><td>+6.9 %</td></tr>
+      <tr><th>08-14 &rarr; 08-18</th><td>3983 mV</td><td>+0.162 mV/K</td><td>40.6</td><td>&minus;4.23 K</td><td>&minus;4.5 %</td></tr>
+      <tr><th>08-21 &rarr; 08-29</th><td>3968 mV</td><td>+0.255 mV/K</td><td>64.2</td><td>+0.93 K</td><td>+0.5 %</td></tr>
+      <tr><th>08-29 &rarr; 09-07</th><td>3931 mV</td><td>+0.341 mV/K</td><td>86.8</td><td>&minus;9.36 K</td><td>&minus;10.8 %</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <ul class="notes">
+    <li><b>It is the cell, not the electronics.</b> The coefficient tracks mean pack voltage at
+      <span class="num">r = &minus;0.98</span> (n = 5). An ADC reference or a divider tempco cannot
+      know the pack's state of charge; a cell's entropic coefficient dU/dT is SoC-dependent by
+      definition, and +0.08 to +0.34 mV/K sits inside the published band for graphite-anode full
+      cells. <i>An earlier read of a thermal-lag test suggested the opposite &mdash; that test turned
+      out to have no resolving power over the lag range that matters.</i></li>
+    <li><b>It only bites when ambient trends.</b> Daily oscillation averages out; a window that
+      cools 9.4 K end to end does not. That is why the same coefficient is worth
+      <span class="num">&minus;10.8 %</span> in one window and <span class="num">+0.4 %</span> in
+      another. For this window the corrected figure is <span class="num">0.504 mA</span>, which
+      would drop the self-discharge residual from 93 to
+      <span class="num">32 &micro;A</span> &mdash; 2.13 %/month becomes
+      0.73 %/month (see <a href="#tradeoff">Table 2</a>).</li>
+    <li><b>It does not explain the long-running drift.</b> Applied to all five windows the spread
+      got slightly <i>worse</i> &mdash; 0.60&ndash;1.25 mA raw becomes 0.54&ndash;1.26 mA corrected,
+      standard deviation 0.231 &rarr; 0.245 mA. This sharpens individual windows; it is not the
+      missing explanation.</li>
+  </ul>
+
+  <h3 style="margin-top:38px;margin-bottom:8px">Effect B &mdash; warmth really does drain the cell</h3>
+  <p class="prose" style="color:var(--ink-2)">Self-discharge follows Arrhenius kinetics: leakage
+    current roughly doubles every 15 K. Weighting the real temperature history by dwell time (Home
+    Assistant de-duplicates, so hot afternoons produce far more samples than quiet nights and an
+    unweighted mean over-reads by 2.6 K) gives a per-window multiplier against a flat 25 &deg;C:</p>
+  <div class="scroll">
+  <table class="mx" style="margin-top:16px">
+    <caption>Arrhenius self-discharge multiplier, &tau; = 1 h battery thermal lag</caption>
+    <thead><tr><th>Window</th><th style="text-align:right">Weighted mean</th>
+      <th style="text-align:right">Multiplier</th>
+      <th style="text-align:right">&micro;A at 2 %/month nominal</th></tr></thead>
+    <tbody>
+      <tr><th>08-06 &rarr; 08-10</th><td>27.46 &deg;C</td><td>1.216</td><td>106.5</td></tr>
+      <tr><th>08-10 &rarr; 08-13</th><td>28.06 &deg;C</td><td>1.209</td><td>105.9</td></tr>
+      <tr><th>08-14 &rarr; 08-18</th><td>28.39 &deg;C</td><td>1.278</td><td>111.9</td></tr>
+      <tr><th>08-21 &rarr; 08-29</th><td>24.52 &deg;C</td><td>1.033</td><td>90.5</td></tr>
+      <tr><th>08-29 &rarr; 09-07</th><td>21.84 &deg;C</td><td>0.920</td><td>80.5</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <ul class="notes">
+    <li>Because the weighting is convex, brief sun spikes cost more than their share of wall-clock
+      time &mdash; about <span class="num">+6 %</span> more than plugging the mean temperature into
+      the same formula. Real, and worth having, but not dramatic: the spikes are short.</li>
+    <li>Across these windows self-discharge swings roughly <span class="num">40 %</span>, which at a
+      2 %/month nominal is a <span class="num">31 &micro;A</span> range &mdash; against a
+      <span class="num">650 &micro;A</span> spread in the measured totals. A refinement, not the
+      answer.</li>
+    <li>The cell is a ~45 g lump behind an air sensor, so its swings are damped. &tau; = 1 h is an
+      assumption; the multiplier is only mildly sensitive to it (0.928 / 0.920 / 0.910 for
+      &tau; = 0 / 1 / 2 h on the last window).</li>
+  </ul>
+
+  <div class="callout">
+    <p><b>Both effects are now in the tools.</b>
+      <code>battery_power_from_history.py</code> runs the temperature-corrected fit whenever the
+      export carries a temperature series, printing the coefficient and the corrected current
+      alongside the raw one. <code>power_model.py</code> gains
+      <code>arrhenius_multiplier()</code> and <code>self_discharge_ua()</code>.</p>
+    <p>The self-discharge rate itself stays <code>None</code> &mdash; the same policy the model
+      already applies to LP_ACTIVE_CURRENT_UA. Writing 2 %/month in would put an ~88 &micro;A
+      invention into the total where it would read as measured. Closing it needs a rest test:
+      charge the pack, disconnect the load, log open-circuit voltage for a week.</p>
+  </div>
+</section>
+
+<section id="capacity">
+  <div class="shead">
+    <div class="eyebrow">Capacity sensitivity</div>
+    <h2>A degraded pack moves three things by three different amounts</h2>
+    <p class="prose" style="color:var(--ink-2)">An 18650 that has lost a little capacity &mdash; say
+      3100 mAh instead of 3200 &mdash; changes this page unevenly, because the device terms are
+      datasheet current times measured duty and know nothing about the pack, while the measurement
+      is a <i>fraction of pack per unit time</i>.</p>
+  </div>
+  <div class="scroll">
+  <table class="mx">
+    <caption>Same voltage history, different assumed capacity</caption>
+    <thead><tr><th>Assumed capacity</th>
+      <th style="text-align:right">Measured</th>
+      <th style="text-align:right">Temp-corrected</th>
+      <th style="text-align:right">Self-discharge residual</th>
+      <th style="text-align:right">As a rate</th>
+      <th style="text-align:right">Implied runtime</th></tr></thead>
+    <tbody>
+      <tr><th>3200 mAh &middot; assumed</th><td>565.0 &micro;A</td><td>504.0 &micro;A</td><td>93.2 &micro;A</td><td>2.13 %/mo</td><td>236 d</td></tr><tr><th>3150 mAh</th><td>556.2 &micro;A</td><td>496.1 &micro;A</td><td>84.3 &micro;A</td><td>1.96 %/mo</td><td>236 d</td></tr><tr><th>3100 mAh</th><td>547.3 &micro;A</td><td>488.2 &micro;A</td><td>75.5 &micro;A</td><td>1.78 %/mo</td><td>236 d</td></tr><tr><th>3050 mAh</th><td>538.5 &micro;A</td><td>480.4 &micro;A</td><td>66.7 &micro;A</td><td>1.60 %/mo</td><td>236 d</td></tr><tr><th>3000 mAh</th><td>529.7 &micro;A</td><td>472.5 &micro;A</td><td>57.8 &micro;A</td><td>1.41 %/mo</td><td>236 d</td></tr><tr><th>2900 mAh</th><td>512.0 &micro;A</td><td>456.8 &micro;A</td><td>40.2 &micro;A</td><td>1.01 %/mo</td><td>236 d</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <ul class="notes">
+    <li><b>Measured current scales linearly.</b> 3200 &rarr; 3100 mAh is a 3.12 % change in the
+      assumption and a 3.12 % change in the answer: 565 &rarr;
+      <span class="num">547.3 &micro;A</span>. The device would simply have been
+      doing slightly better than reported.</li>
+    <li><b>Implied runtime does not change at all.</b> Every row reads
+      <span class="num">236 days</span>.
+      The voltage-decay method measures what fraction of the pack disappears per unit time, so
+      capacity cancels between the energy used and the energy available. A smaller pack drains
+      proportionally faster, and the two effects exactly offset.</li>
+    <li><b>The self-discharge residual moves 19 %
+      &mdash; six times harder than the input.</b> 93.2 &rarr;
+      <span class="num">75.5 &micro;A</span>, or
+      2.13 &rarr; 1.78 %/month.
+      Every device term is capacity-independent, so the entire change lands on the one balancing
+      term. The amplification is exactly total &divide; residual =
+      <span class="num">6.1&times;</span> &mdash; a 1 % capacity error is a 6 % error in
+      the residual. This is the clearest illustration of why
+      <a href="#tradeoff">Table 2</a>'s closure is not a validation.</li>
+    <li><b>The prediction side moves the other way.</b> <code>power_model.py</code>'s device current
+      is capacity-independent (372.8 &micro;A at this cadence either way), so there the smaller pack
+      shows up purely as shorter life: 332 &rarr; 322 days.</li>
+    <li><b>Scaling the number does not capture all of degradation.</b> The etalon curve's anchors are
+      fixed at 3300 mV &rarr; 0 % and 4120 mV &rarr; 100 %. A worn cell also flattens its
+      OCV-vs-SoC curve and raises internal resistance, so the voltage&rarr;percent mapping itself
+      drifts &mdash; a second error the capacity scalar does not touch.</li>
+    <li><b>The datasheet terms cannot be scaled &mdash; and that bounds the capacity.</b> TX is
+      305 mA at 20 dBm whatever pack is fitted, so the device side is a fixed
+      <span class="num">472 &micro;A</span>. Push the assumed capacity low enough and
+      the residual goes negative: the device alone would be drawing more than the pack demonstrably
+      lost. That wall sits at <span class="num">2672 mAh</span>
+      (16 % degradation) against the raw measurement, and at
+      <span class="num">2996 mAh</span>
+      (6 %) against the temperature-corrected one.
+      Capacities below that are not pessimistic &mdash; they are arithmetically inconsistent.</li>
+    <li><b>Add a self-discharge floor and it tightens further.</b> Requiring at least 1 %/month
+      needs <span class="num">2897 mAh</span> on the raw measurement &mdash;
+      so degradation is at most 9 %. On the
+      temperature-corrected measurement the same requirement needs
+      <span class="num">3281 mAh</span>, <i>more than nominal</i>, which
+      no amount of degradation can supply.</li>
+    <li><b>That tension is informative, not fatal.</b> Something has to give: either self-discharge
+      really is around 0.73 %/month (low, but inside the wider 0.35&ndash;2.5 % band some
+      sources give), or the temperature correction over-corrects, or one of the two pinned guesses is
+      too high. The last is the interesting one &mdash; holding the corrected measurement and
+      assuming 1.5 %/month puts LP_ACTIVE nearer
+      <span class="num">6.9 mA</span> than 9. That is an independent line of
+      evidence on that constant, arriving from a different direction than the sensor_samples
+      back-solve.</li>
+    <li><b>The nominal itself is soft.</b> 3200 mAh is a nameplate figure, and inexpensive 18650s
+      routinely deliver less than rated even when new &mdash; so the ceiling used above is not a
+      hard one either.</li>
+    <li><b>It cannot explain the window-to-window drift.</b> Progressive degradation does inflate
+      apparent current over a long series, but going from 0.335 to 1.169 mA in four weeks would
+      need the pack to fall to about 29 % of nominal. Over that span real degradation is worth
+      well under 1 %.</li>
+  </ul>
+</section>
+
+<section>
+  <div class="shead">
+    <div class="eyebrow">What the model was missing</div>
+    <h2>Five gaps, ranked by size</h2>
+  </div>
+  <div class="finds">
+    <div class="find">
+      <div class="mag">119<small>&micro;A &middot; recoverable</small></div>
+      <div><h3>300 of the 344 ms of LP-active time per poll is a spin doing nothing</h3>
+        <p>At <code>sensor_samples=4</code> the LP core spends 44 ms measuring and 300 ms inside
+          <code>kInterSampleDelayUs</code> &mdash; three 100 ms <code>ulp_lp_core_delay_us()</code>
+          busy-waits, a plain cycle-counter spin at full LP-core power. At the pinned 9 mA that spin
+          is <b>119 &micro;A at the battery, 21 % of
+          the entire budget</b>, and converting it to an LP timer sleep would recover essentially all
+          of it without touching <code>sensor_samples</code>.</p>
+        <p>This is the largest actionable lever on the page. It scales directly with the guessed
+          9 mA, so measuring that constant is the prerequisite for trusting the size of the prize
+          &mdash; but the change is worth making at any plausible value.</p></div>
+    </div>
+    <div class="find">
+      <div class="mag">44&ndash;131<small>&micro;A &middot; 8&ndash;23 %</small></div>
+      <div><h3>Pack self-discharge was never in the budget &mdash; and it is not the device</h3>
+        <p>A voltage-decay measurement cannot separate cell self-discharge from load. At the standard
+          1&ndash;3 %/month for an 18650, that is 44&ndash;131 &micro;A of the measured total attributable
+          to the battery sitting there. Every &ldquo;unexplained residual&rdquo; recorded in the
+          power-estimates log has been carrying it silently.</p></div>
+    </div>
+    <div class="find">
+      <div class="mag">13<small>&micro;A &middot; not 73</small></div>
+      <div><h3>The regulator was the wrong suspect</h3>
+        <p>Rev A of this page flagged DC-DC conversion loss as the second-largest gap at ~73 &micro;A,
+          on an assumed 70&ndash;85 % efficiency. The datasheet's own curves say 91&ndash;96 %, and the
+          real loss is 13 &micro;A. The finding survives only inverted: the buck is
+          <i>not</i> where the power goes, and <code>power_model.py</code> still has no voltage-domain
+          conversion at all &mdash; which now means it slightly <i>over</i>-estimates every rail term.</p></div>
+    </div>
+    <div class="find">
+      <div class="mag">0.04<small>&micro;A &middot; not 3.7</small></div>
+      <div><h3>The heater finding inverts: the pulse is free, the wait is not</h3>
+        <p>The SHT4x heater's own energy is <span class="num">0.04 &micro;A</span> &mdash; 0.007 % of the
+          budget, at 33 mA for 0.1 s roughly once a day. But the firmware then busy-waits
+          <code>kRhSettleMs</code> = 90 s plus a cooldown poll loop capped at 240 s, again as a spin.
+          That costs about ninety times the pulse itself.</p>
+        <p>The long-open item logged as &ldquo;SHT4x heater draw, unmeasured&rdquo; is a firmware
+          busy-wait, not a sensor cost.</p></div>
+    </div>
+    <div class="find">
+      <div class="mag">&gt;0<small>&micro;A &middot; unbounded</small></div>
+      <div><h3>CPU-active time is charged at Modem-sleep current</h3>
+        <p>The 498 ms/cycle residual is priced at 27&ndash;38 mA, which assumes the radio is clock-gated.
+          During the MQTT acknowledgement wait the PHY is plausibly powered but neither transmitting nor
+          receiving, and the C6 datasheet publishes no &ldquo;802.15.4 idle-on&rdquo; row. This term is
+          likely an underestimate; the size is not knowable from these counters.</p>
+        <p>Separately, the FM8625H RF switch is free only because
+          <code>CONFIG_PM_SLP_DISABLE_GPIO=y</code> isolates every GPIO during automatic light sleep, so
+          the 10 k&#8486; pull-up on Q3's gate unpowers it for 99.6 % of the time. Turn that flag off and
+          the switch runs continuously.</p></div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <p><b>Sources.</b> ESP32-C6 datasheet v1.5 Tables 5-9, 5-10, 5-11 &middot;
+    <a href="https://sensirion.com/media/documents/33FD6951/6555C40E/Sensirion_Datasheet_SHT4x.pdf">SHT4x datasheet</a>
+    Table 4 &middot; SHT4x application note <i>Humidity Sensor in High-Humidity Environments</i> Table 1 &middot;
+    <a href="https://www.sg-micro.com/rect/assets/3323f5dc-718f-4b81-b820-398ddb702989/SGM6029.pdf">SGM6029</a>
+    electrical characteristics and typical performance curves, and
+    <a href="https://www.sg-micro.com/rect/assets/61b5101c-30a6-422b-8008-05c116902865/SGM4056.pdf">SGM4056</a>
+    datasheet &middot; XIAO ESP32-C6 v1.0 schematic sheets 4 and 5 &middot;
+    <a href="https://www.batteryuniversity.com/article/bu-802b-what-does-elevated-self-discharge-do/">Battery University BU-802b</a>
+    &middot; on-device telemetry export <code>metrics_history_2026-08-29__to__2026-09-07.csv</code>.</p>
+  <p style="margin-top:14px">Figure 2 is digitised from the SGM6029 datasheet's vector plot by parsing
+    the PDF content stream: 51 points per trace, calibrated against the plot's own gridlines
+    (59.16 pt/decade horizontally, 17.73 pt per 5 % vertically). Categorical palette validated for
+    lightness band, chroma floor, protan/deutan separation, normal-vision separation and surface
+    contrast in both themes.</p>
+</footer>
+</div>
+<div id="tip" role="status" aria-live="polite"></div>
+<script>
+(function(){
+  var tip=document.getElementById('tip'), bar=document.getElementById('bar');
+  if(!tip||!bar) return;
+  function show(el){
+    tip.innerHTML='<b>'+el.dataset.n+'</b>'+el.dataset.v+'<br>'+el.dataset.d;
+    tip.style.opacity='1';
+    var r=el.getBoundingClientRect(), t=tip.getBoundingClientRect();
+    var x=r.left+r.width/2-t.width/2;
+    x=Math.max(8,Math.min(x,window.innerWidth-t.width-8));
+    var y=r.top-t.height-10;
+    if(y<8) y=r.bottom+10;
+    tip.style.left=x+'px'; tip.style.top=y+'px';
+  }
+  function hide(){ tip.style.opacity='0'; }
+  Array.prototype.forEach.call(bar.querySelectorAll('.seg'),function(el){
+    el.addEventListener('mouseenter',function(){show(el);});
+    el.addEventListener('focus',function(){show(el);});
+    el.addEventListener('mouseleave',hide);
+    el.addEventListener('blur',hide);
+  });
+  bar.addEventListener('mouseleave',hide);
+})();
+</script>

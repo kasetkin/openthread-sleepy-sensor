@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Retained Config Downlink</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tickets.css">
+</head>
+<body class="legacy">
+<div class="page">
+
+<header>
+  <div class="eyebrow">Ticket FW-4 · openthread-sleepy-sensor firmware</div>
+  <h1>Retained config is re-downloaded on every publish</h1>
+  <p class="lede">Each wake subscribes with a clean MQTT session, so the broker sends all retained config and OTA manifest messages again: about 850–1000 bytes. A sleepy Thread child pulls that one ~95-byte fragment per data poll, which costs about 10 poll round trips on every publish.</p>
+  <div class="fields">
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Closed</span> <span class="tag">2026-09-30, fixed by FW-5</span></span></div>
+  </div>
+  <div class="facts">
+    <span class="chip done">CLOSED · 2026-09-30 · fixed by option A (persistent session): <a href="fw-0005_ticket_mqtt_persistent_session.html">fw-0005_ticket_mqtt_persistent_session.html</a></span>
+    <span class="chip">Measured 2026-09-27</span>
+    <span class="chip">Priority: medium</span>
+    <span class="chip">~10 polls · 175–250 ms per publish</span>
+  </div>
+  <nav class="toc" aria-label="Contents">
+    <a href="#what">1 · What happens</a>
+    <a href="#evidence">2 · Evidence</a>
+    <a href="#bytes">3 · What the bytes are</a>
+    <a href="#cost">4 · Cost</a>
+    <a href="#known">5 · Already known</a>
+    <a href="#questions">6 · Open questions</a>
+    <a href="#options">7 · Fix options</a>
+    <a href="#done">8 · Done when</a>
+    <a href="#refs">9 · References</a>
+  </nav>
+</header>
+
+<section id="what">
+  <h2><span class="n">1</span>What happens</h2>
+  <p>Every wake connects with a clean session and subscribes again to <code>&lt;device_id&gt;/cfg/#</code>, <code>&lt;device_id&gt;/ota/manifest</code> and <code>&lt;device_id&gt;/ota/install</code>. The broker then re-sends <strong>every retained message</strong> on them, even when nothing has changed.</p>
+  <p>A sleepy end device receives indirectly: the border router holds each frame until the child sends a data poll, and each poll fetches <strong>one</strong> 802.15.4 frame. A large IPv6 message is split into 6LoWPAN fragments of about 90–100 bytes. The frame-pending bit makes the child poll again right away, about 18–25 ms apart, so a message costs one poll round trip per ~95 bytes. That's the burst of ~10 fast polls seen in every publish; the router isn't slow.</p>
+</section>
+
+<section id="evidence">
+  <h2><span class="n">2</span>Evidence</h2>
+  <figure>
+    <div class="eyebrow" style="color:var(--muted)">Downlink messages over 100 B · polls needed vs size</div>
+    <div class="chart polls" role="img" aria-label="Polls per message grow with size: 206 bytes 2 polls, 268 bytes 3, 297 bytes 3, 399 bytes 4, 901 and 909 bytes 10 polls each.">
+      <div class="row"><div class="lbl">206 B<small>boot</small></div><div class="track"><div class="bar base" style="width:20%"></div></div><div class="val">2 polls</div></div>
+      <div class="row"><div class="lbl">268 B<small>boot</small></div><div class="track"><div class="bar base" style="width:30%"></div></div><div class="val">3 polls</div></div>
+      <div class="row"><div class="lbl">297 B<small>boot</small></div><div class="track"><div class="bar base" style="width:30%"></div></div><div class="val">3 polls</div></div>
+      <div class="row"><div class="lbl">399 B<small>boot</small></div><div class="track"><div class="bar base" style="width:40%"></div></div><div class="val">4 polls</div></div>
+      <div class="row"><div class="lbl">909 B<small>boot · 250 ms</small></div><div class="track"><div class="bar" style="width:100%"></div></div><div class="val">10 polls</div></div>
+      <div class="row"><div class="lbl">909 B<small>publish 2 · 174 ms</small></div><div class="track"><div class="bar bad" style="width:100%"></div></div><div class="val">10 polls</div></div>
+      <div class="row"><div class="lbl">901 B<small>publish 3 · 181 ms</small></div><div class="track"><div class="bar bad" style="width:100%"></div></div><div class="val">10 polls</div></div>
+      <div class="axis"><span></span><div class="ticks"><span>0</span><span>2</span><span>4</span><span>6</span><span>8</span><span>10</span></div><span></span></div>
+    </div>
+    <figcaption>From <code>logs/2026-09-27__removed_csl__otbr.log</code> (firmware <code>627dbf6</code>). The times are from the first poll until the router logs the whole message as sent. Every message took one poll per 89–103 bytes. Red bars are the steady-state publishes, where the ~900-byte retained set is the only large downlink. Small messages go out ~11 ms after a single poll.</figcaption>
+  </figure>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>Queued at</th><th>Size (IPv6)</th><th>Polls</th><th>First poll → fully sent</th><th>Bytes / poll</th></tr></thead>
+      <tbody>
+        <tr><td class="mono">10:21:39.351 (boot)</td><td class="mono">909 B</td><td class="mono">10</td><td class="mono">250 ms</td><td class="mono">91</td></tr>
+        <tr><td class="mono">10:21:40.337 (boot)</td><td class="mono">206 B</td><td class="mono">2</td><td class="mono">42 ms</td><td class="mono">103</td></tr>
+        <tr><td class="mono">10:21:40.636 (boot)</td><td class="mono">268 B</td><td class="mono">3</td><td class="mono">66 ms</td><td class="mono">89</td></tr>
+        <tr><td class="mono">10:21:40.945 (boot)</td><td class="mono">297 B</td><td class="mono">3</td><td class="mono">76 ms</td><td class="mono">99</td></tr>
+        <tr><td class="mono">10:21:41.564 (boot)</td><td class="mono">399 B</td><td class="mono">4</td><td class="mono">73 ms</td><td class="mono">100</td></tr>
+        <tr><td class="mono"><strong>10:26:39.532</strong></td><td class="mono"><strong>909 B</strong></td><td class="mono"><strong>10</strong></td><td class="mono"><strong>174 ms</strong></td><td class="mono">91</td></tr>
+        <tr><td class="mono"><strong>10:31:38.716</strong></td><td class="mono"><strong>901 B</strong></td><td class="mono"><strong>10</strong></td><td class="mono"><strong>181 ms</strong></td><td class="mono">90</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="muted">The same shape appears with CSL at 10 s (<code>logs/2026-09-26__otbr_fails.log</code>): a 896-byte message and 10 polls between 02:54:16.79 and 16.97.</p>
+</section>
+
+<section id="bytes">
+  <h2><span class="n">3</span>What the ~850 bytes are (estimate; confirm, see §6)</h2>
+  <p>The subscriptions are in <code>run_publish_cycle()</code> (<code>main/mqtt_sender.cpp</code>): <code>ota_topic_manifest()</code>, <code>ota_topic_install()</code> and <code>runtime_config_topic_wildcard()</code>, all at QoS 0. With every key retained, the retained set comes to about 990 bytes of MQTT PUBLISH packets:</p>
+  <figure>
+    <div class="stack" role="img" aria-label="Estimated retained set, about 990 bytes: 692 bytes of config topic strings, 86 bytes of config headers and values, 213 bytes of OTA manifest.">
+      <div class="seg s1" style="flex:692">692 B</div>
+      <div class="seg s2" style="flex:86" title="cfg headers + values, 86 B"></div>
+      <div class="seg s3" style="flex:213">213 B</div>
+    </div>
+    <div class="legend">
+      <span><span class="sw s1"></span>692 B · 12 × <code>esp32-OT-MQTT-sensor-98a316fffe8e2674/cfg/&lt;name&gt;</code>: the 37-character device id, repeated</span>
+      <span><span class="sw s2"></span>86 B · cfg MQTT headers and 1–5-character values</span>
+      <span><span class="sw s3"></span>213 B · <code>ota/manifest</code>: 50 B topic + ~159 B JSON (<code>version</code>, <code>size</code>, 64-hex <code>sha256</code>, <code>chunk_size</code>, <code>force</code>)</span>
+    </div>
+    <figcaption>The observed segment holds ~849 bytes of MQTT data, so most but maybe not all keys have a retained value; a key never changed from HA or the device may have none. <code>ota/install</code> is empty or absent in normal use. Either way, <strong>about 70 % of the bytes are topic strings.</strong></figcaption>
+  </figure>
+</section>
+
+<section id="cost">
+  <h2><span class="n">4</span>Cost</h2>
+  <p>Per publish: 10 data polls (TX), 10 fragments (RX) and their ACKs, over ~175–250 ms during which the radio mostly listens and the core can't light-sleep. That is roughly <strong>10–20 % of the ~1.15 s awake per 300 s cycle</strong> without CSL. This is an estimate; it hasn't been isolated. The boot publish costs more because of discovery.</p>
+</section>
+
+<section id="known">
+  <h2><span class="n">5</span>Already known</h2>
+  <div class="note">The runtime-config work of 2026-09-24 left exactly this as the remaining per-cycle cost: "retained cfg + manifest re-delivered on every clean-session SUBSCRIBE (~1.2 KB down)" (memory note <code>project_mqtt_runtime_config.md</code>). The fix in <code>b7583f2</code> stopped the device <em>re-applying and re-echoing</em> those values; it didn't stop the broker <em>sending</em> them.</div>
+</section>
+
+<section id="questions">
+  <h2><span class="n">6</span>Open questions (answer these first)</h2>
+  <ol class="steps">
+    <li class="step"><input type="checkbox" id="q1"><div><label for="q1">The exact retained set and its size</label><pre>mosquitto_sub -h &lt;broker&gt; -v --retained-only \
+  -t 'esp32-OT-MQTT-sensor-98a316fffe8e2674/#' -W 3</pre><p class="muted">Or run tcpdump on the OTBR host, as in the close-tail ticket.</p></div></li>
+    <li class="step"><input type="checkbox" id="q2"><div><label for="q2">The broker's session support</label><p class="muted">Is persistence on in the HA Mosquitto add-on? What session expiry and queue limits apply (<code>max_queued_messages</code>, <code>queue_qos0_messages</code>)? Does a session survive an add-on restart?</p></div></li>
+    <li class="step"><input type="checkbox" id="q3"><div><label for="q3">Does HA's firmware-update entity read the manifest by itself?</label><p class="muted">Or does it rely on the device reading it every wake? That decides whether the device can stop subscribing to it on every cycle.</p></div></li>
+    <li class="step"><input type="checkbox" id="q4"><div><label for="q4">MQTT 5 topic aliases from broker to client</label><p class="muted">esp-mqtt supports MQTT 5 (<code>CONFIG_MQTT_PROTOCOL_5</code>). Whether Mosquitto uses aliases on messages it sends to clients is unverified.</p></div></li>
+  </ol>
+</section>
+
+<section id="options">
+  <h2><span class="n">7</span>Fix options</h2>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>Option</th><th>What</th><th>Saves</th><th>Cost / risk</th></tr></thead>
+      <tbody>
+        <tr><td><span class="tag keep">A · try first</span></td><td><strong>Persistent session.</strong> Stable client id (already <code>device_id</code>), <code>disable_clean_session = true</code>, subscribe at QoS 1, and subscribe again only when the CONNACK says <code>session_present = 0</code>.</td><td>Nearly all of it on a normal wake. Retained values arrive once; later changes arrive as queued QoS-1 messages.</td><td>Depends on broker persistence (§6, question 2). After a broker restart the session is gone, so the device subscribes again and gets the retained values: correct, just not free. The OTA manifest flow must keep working with queued instead of retained delivery. More PUBACKs uplink.</td></tr>
+        <tr><td><span class="tag leave">B</span></td><td>Shorter topics, e.g. a short prefix for <code>cfg/</code> and <code>ota/</code></td><td>~70 % of the bytes</td><td>Changes the HA entities' command topics: needs a migration (retire the old discovery configs and retained values, like the <code>retire_old_*</code> helpers).</td></tr>
+        <tr><td><span class="tag leave">C</span></td><td>MQTT 5 topic aliases</td><td>Topic strings after first use</td><td>Only if the broker uses them on outgoing messages (§6, question 4); requires moving to MQTT 5.</td></tr>
+        <tr><td><span class="tag leave">D</span></td><td>Subscribe to <code>cfg/#</code> only when a small retained "config generation" topic changes</td><td>Most of it</td><td>Needs an HA automation to bump the generation; more moving parts.</td></tr>
+        <tr><td><span class="tag leave">E</span></td><td>Don't subscribe to <code>ota/manifest</code> every wake; fetch it only when <code>ota/install</code> is set</td><td>~213 B</td><td>Only if HA doesn't rely on the device reading it (§6, question 3).</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section id="done">
+  <h2><span class="n">8</span>Done when</h2>
+  <p class="note"><strong>Met 2026-09-30</strong> by the persistent MQTT session (commits <code>2b5dea2</code>, <code>8513d70</code>, <code>1ccd7b6</code>; details in <a href="fw-0005_ticket_mqtt_persistent_session.html"><code>fw-0005_ticket_mqtt_persistent_session.html</code></a> and its plan §6). A normal publish now gets 372 B down in 60–64 B segments, against 1454 B that included an 896–901 B retained burst, and 8 frame-fetching polls against 21. A config change made in HA while the device slept was applied on the next wake and echoed to HA. OTA worked end to end, with HA offering the update. Gap-wake <code>radio_rx_time</code> fell from 239 to 89 ms and <code>hp_awake_time</code> from 856 to 602 ms.</p>
+  <ul>
+    <li>Router log: on a normal (non-boot) publish there's no downlink message over ~100 bytes except real config changes, and no burst of ~10 fast polls.</li>
+    <li>A config change made in HA while the device sleeps is still applied on the next wake, and its echo still reaches HA. Re-run the live-change test from <code>project_mqtt_runtime_config.md</code>.</li>
+    <li>OTA still works end to end, including "update available" in HA.</li>
+    <li>HA: <code>hp_awake_time</code> and <code>radio_rx_time</code> per cycle lower than before (compare a few hours each).</li>
+  </ul>
+</section>
+
+<section id="refs">
+  <h2><span class="n">9</span>References</h2>
+  <div class="refs">
+    <div class="ref"><code>logs/2026-09-27__removed_csl__otbr.log</code><span>The measurements above.</span></div>
+    <div class="ref"><code>logs/2026-09-26__otbr_fails.log</code><span>The same shape with CSL at 10 s.</span></div>
+    <div class="ref"><code>main/mqtt_sender.cpp</code><span>The subscriptions in <code>run_publish_cycle()</code>; esp-mqtt client config in <code>start_persistent_client()</code>.</span></div>
+    <div class="ref"><code>main/runtime_config.{h,cpp}</code><span><code>CFG_SUFFIX_*</code>, the <code>cfg/#</code> wildcard, apply and echo logic.</span></div>
+    <div class="ref"><code>main/ota_updater.{h,cpp}</code><span><code>OTA_SUFFIX_*</code> and manifest handling.</span></div>
+    <div class="ref"><code>tools/ota_push.py</code><span>What the retained manifest contains.</span></div>
+    <div class="ref"><code>project_mqtt_runtime_config.md</code><span>Memory note: the retained-config design, the echo-loop fix, the ~1.2 KB/cycle note.</span></div>
+    <div class="ref"><code>project_mqtt_ota.md</code><span>Memory note: OTA over retained chunks; a subscription change must not break it.</span></div>
+    <div class="ref"><code>project_light_sleep_power_investigation.md</code><span>Memory note: the awake-time budget per cycle.</span></div>
+    <div class="ref"><code>project_csl_dropped.md</code><span>Memory note: where this was measured.</span></div>
+  </div>
+  <p class="muted">Memory notes live in <code>/root/.claude/projects/-workspaces-openthread-sleepy-sensor/memory/</code>.</p>
+</section>
+
+</div>
+
+<script>
+(function () {
+  var KEY = "ticket-retained-config-downlink";
+  var boxes = Array.prototype.slice.call(document.querySelectorAll(".step > input[type=checkbox]"));
+  var state = {};
+  try { state = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { state = {}; }
+  function render() { boxes.forEach(function (b) { b.closest(".step").classList.toggle("done", b.checked); }); }
+  boxes.forEach(function (b) {
+    b.checked = !!state[b.id];
+    b.addEventListener("change", function () {
+      state[b.id] = b.checked;
+      try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+      render();
+    });
+  });
+  render();
+})();
+</script>
+</body>
+</html>

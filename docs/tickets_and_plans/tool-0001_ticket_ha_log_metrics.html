@@ -1,0 +1,1091 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>HA Log Metrics</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tickets.css">
+</head>
+<body>
+<main>
+  <div class="eyebrow">Ticket TOOL-1 · openthread-sleepy-sensor · power model tools</div>
+  <h1>Plan: derive <code>power_model.py</code> inputs from Home Assistant history exports</h1>
+  <div class="fields">
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Closed</span> <span class="tag">implemented 2026-09-09; what landed is in section 12</span></span></div>
+  </div>
+
+<p><strong>Status:</strong> IMPLEMENTED 2026-09-09. See section 12 for what landed, what the implementation
+changed about this design, and the four decisions that were open when it was written.
+<strong>Date:</strong> 2026-09-09 (revised after review against the two fixture windows and the firmware;
+re-verified 2026-09-09 by recomputing every number from the CSVs, <code>power_model.py</code> and the
+firmware -- corrections are marked <strong>[corrected 2026-09-09]</strong> where a figure moved)
+<strong>Scope:</strong> a new script that reads an HA history CSV and computes every argument
+<code>tools/power_model.py</code> needs, so a real measurement window can be reconciled against the model
+without hand-extracting numbers each time.</p>
+<p>Every number in this document was recomputed from the two CSVs named in §6.</p>
+<h2>0. Prerequisite: fix the measured-current unit bug first</h2>
+<p><code>battery_power_from_history.py</code> is the source of the "measured" column this whole exercise
+reconciles against, and it is biased low by 6-7 %.</p>
+<p><a href="../../tools/battery_power_from_history.py#L166"><code>battery_power_from_history.py:166</code></a> computes
+<code>mean_ma = mean_mw / mean_v</code>, where <code>mean_mw</code> was built from <code>PACK_ENERGY_MWH = 3200 x 3.7</code>.
+Expanded:</p>
+<pre><code>mean_ma = dpct/100 * 3200 * 3.7 / (mean_v * hours)      # what it does
+mean_ma = dpct/100 * 3200      / hours                  # charge in, charge out</code></pre>
+<p>The stray factor is <code>3.7 / mean_v</code>. This is the identical error <code>power_model.runtime_days()</code>
+documents having fixed on its own side ("Charge in, charge out -- no voltage belongs in this at
+all"), still live on the measurement side.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Window</th><th>mean_v</th><th>as printed today</th><th>charge-correct</th></tr></thead>
+<tbody>
+<tr><td>ss=4, 2026-08-29 -&gt; 09-07</td><td>3.931 V</td><td>564.7 uA</td><td><strong>600.0 uA</strong></td></tr>
+<tr><td>ss=16, 2026-08-20 -&gt; 08-29</td><td>3.968 V</td><td>1168.6 uA</td><td><strong>1253.4 uA</strong></td></tr>
+</tbody></table></div>
+<p>It does <strong>not</strong> cancel in a difference, because <code>mean_v</code> differs per window: the ss16-ss4 delta
+that <code>LP_ACTIVE_CURRENT_UA</code> is back-solved from moves 604 -&gt; 653 uA, +8 % on the 9 mA guess.
+The error is 35 uA on the ss=4 window -- the size of <code>SLEEP_CURRENT_UA</code> itself.</p>
+<p>Two consequences for this plan: the §6 fixtures are stated in charge-correct units, and
+<code>runtime_days</code> in that script (<code>PACK_ENERGY_MWH / mean_mw / 24</code>) is <em>not</em> affected, because the
+energy factor cancels there. Fix the current, leave the runtime.</p>
+<p>The duplicated pack constants are the mechanism behind this bug; §5.4 resolves them.</p>
+<h2>1. The design question: cadence, or totals over the whole window?</h2>
+<p><strong>Decision: integrate over the window. Cadence becomes a derived reporting number, not an input.</strong></p>
+<p>Five reasons, in order of how much they matter.</p>
+<h3>1.1 "Cadence" is a weather-dependent mixture parameter, not a device setting</h3>
+<p>This is the decisive one and it was missing from the first draft. Publishes fire on two
+different triggers, so the gap distribution is bimodal, not unimodal:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Window</th><th>safeguard-mode gap</th><th>share of cycles</th><th>remainder</th></tr></thead>
+<tbody>
+<tr><td>ss=4</td><td>304.1 s (15 LP polls)</td><td>56 %</td><td>threshold-triggered, 16-291 s</td></tr>
+<tr><td>ss=16</td><td>325.5 s (15 LP polls)</td><td>54 %</td><td>threshold-triggered, 16-312 s</td></tr>
+</tbody></table></div>
+<p><strong>[corrected 2026-09-09]</strong> the remainder ranges were stated as "40-300" / "40-320"; the measured
+minima are 16.1 s and 16.3 s, i.e. shorter than one LP poll period. That matters twice: it is the
+floor a cycle-clustering epsilon has to stay under (§2.1), and it means a publish can follow its
+predecessor faster than the LP core polls, so the low tail of the gap distribution is HP-side
+jitter rather than an LP cadence.</p>
+<p>The safeguard branch is <code>(maxSkip+1) x lp_poll_period</code>, with <code>maxSkip = gap_sec/poll_sec - 1</code>
+(<a href="../../main/main.cpp#L127"><code>main.cpp:127</code></a>) -- so <code>max_publish_gap_sec: 300</code> over
+<code>lp_poll_interval_sec: 20</code> gives exactly 15 polls, which is what both windows show. Everything
+else is a dT/dRH threshold trip.</p>
+<p>So the mean cadence is a <em>mixture weight</em> set by the weather. A window that drifts from 60 % to
+40 % safeguard-mode moves "cadence" by ~10 % with no change in device behaviour whatsoever. Any
+model keyed on a single cadence number silently absorbs the weather into the power estimate.
+The integral does not.</p>
+<p><strong>The extractor must therefore report the split</strong> -- mode gap, mode share, and threshold-triggered
+share -- not just the mean. Two windows with the same mean cadence and different mode shares are
+not comparable.</p>
+<h3>1.2 It matches what is being measured</h3>
+<p>The battery voltage-decay measurement is <code>sum(charge) / T</code>. Building a "representative cycle" and
+multiplying by a rate introduces a class of error that does not exist in the integral form. Match
+the forms and that error disappears rather than being bounded.</p>
+<h3>1.3 The distributions are skewed, so "typical cycle" is ill-defined</h3>
+<p>From the ss=4 window:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Metric</th><th>Mean</th><th>Median</th><th>Max</th></tr></thead>
+<tbody>
+<tr><td><code>radio_rx_time</code></td><td>364 ms</td><td>242 ms</td><td>39.5 s</td></tr>
+<tr><td><code>hp_awake_time</code></td><td>962 ms</td><td>884 ms</td><td>41.5 s</td></tr>
+</tbody></table></div>
+<p>Medians would understate energy badly. Only the integral is unambiguous.</p>
+<h3>1.4 Rows count successful publishes, not wakes -- and the firmware makes that safe</h3>
+<p>The first draft argued that outages consume without producing cycles. The real mechanism is more
+specific, and it is the strongest argument for the totals form.</p>
+<p><code>hp_awake_stats_get_and_reset_us()</code> and <code>readLinkStats()</code> are both called <strong>inside</strong>
+<code>if (bits &amp; BIT_CONNECTED)</code> (<a href="../../main/mqtt_sender.cpp#L1298-L1303"><code>mqtt_sender.cpp:1298-1303</code></a>).
+A failed-connect cycle therefore resets neither accumulator, and the next successful cycle's row
+covers both. That is where the 41.5 s <code>hp_awake_time</code> maximum comes from.</p>
+<p>Two things follow:</p>
+<ul>
+<li><strong>Failed cycles are not lost.</strong> Their awake time is carried into the next published row, so
+<code>sum(hp_awake)</code> really is the window's total HP-awake time and <code>sleep = T - sum(awake)</code> is
+sound. The totals form gets this for free; a per-cycle form would have to know the failure
+count to avoid double-counting.</li>
+<li><strong><code>cadence = T/n_cycles</code> is a successful-publish period, not a wake period.</strong> It is a valid
+<code>power_model</code> input only because the phase times are per-successful-publish too. That pairing
+is the whole content of §1.6's algebra -- state it there, not as folklore.</li>
+</ul>
+<p><strong>Measured, not merely argued.</strong> Window B contains a genuine 2 h 16 m outage
+(2026-08-21T08:17:30 -&gt; 10:34:04, 8194 s, 1.1 % of the window; <strong>[corrected 2026-09-09]</strong> -- the
+draft called the same interval "2 h 11 m / 7834 s", but those two timestamps are 8194.5 s apart).
+The recovery cycle reported
+<code>hp_awake_time</code> 79.5 s, <code>radio_rx_time</code> 66.8 s, <code>radio_tx_time</code> 1.06 s, <code>tx_retries</code> 60 -- so
+across 8194 s of no connectivity the HP core was awake for 79.5 s, about 1 %. That is direct
+confirmation that <code>sleep = T - sum(awake)</code> holds through an outage: the device really does sleep
+through them, and the accumulator really does carry the whole cost forward into one row. It also
+sets the scale for the §4 outlier rule, since that single row is 2.9 % of window B's total
+HP-awake time.</p>
+<p>One more consequence: after a reboot the first <code>readLinkStats()</code> call reports no tx/rx at all
+(baseline establishment, <a href="../../main/net/openthread_link.cpp#L255"><code>openthread_link.cpp:255</code></a>), so
+forward-fill would carry a pre-reboot value across the boundary. Safe only because the
+<code>boot_count</code> guard rail in §4 refuses such a window outright.</p>
+<h3>1.5 HA de-duplication makes the observed samples a non-uniform sample of cycles</h3>
+<p>Home Assistant drops unchanged values, so the surviving samples over-represent <em>changing</em> cycles.
+Measured on the ss=4 window, forward-filling onto a per-cycle anchor versus taking the mean of
+observed rows:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Metric</th><th>Coverage</th><th>mean(observed)</th><th>mean(forward-filled)</th><th>Bias</th></tr></thead>
+<tbody>
+<tr><td><code>radio_tx_time</code></td><td>96.3 %</td><td>99.13</td><td>99.01</td><td>+0.1 %</td></tr>
+<tr><td><code>radio_rx_time</code></td><td>100 %</td><td>364.28</td><td>364.25</td><td>+0.0 %</td></tr>
+<tr><td><code>hp_awake_time</code></td><td>100 %</td><td>961.51</td><td>961.51</td><td>+0.0 %</td></tr>
+<tr><td><code>mqtt_state_publish</code></td><td>96.0 %</td><td>354.87</td><td>354.74</td><td>+0.0 %</td></tr>
+<tr><td><strong><code>cca_failures</code></strong></td><td><strong>59.2 %</strong></td><td><strong>3.88</strong></td><td><strong>2.54</strong></td><td><strong>+52.7 %</strong></td></tr>
+</tbody></table></div>
+<p><strong>[corrected 2026-09-09]</strong> two cells above were computed under definitions this document does not
+use elsewhere. <code>mqtt_state_publish</code> coverage was the raw-row rate (3385 rows / 3390 anchors =
+99.9 %); §5.1 defines coverage as <code>sampled/len(anchors)</code>, which is 3254/3390 = 96.0 %.
+<code>radio_tx_time</code> is 96.3 % under either definition, which is exactly why the inconsistency was
+invisible in the row above it. And the filled <code>cca_failures</code> mean was 2.47 = the sum over all 3390
+anchors, i.e. counting the 92 never-covered cycles as zero; <code>column_mean()</code> as §5.1 defines it
+(mean over non-<code>None</code> entries) gives 2.54. Both readings show the same severe bias, but the
+extractor must pick one and print which.</p>
+<p>Negligible for the timing series, because they change every cycle and almost nothing is deduped.
+<strong>Severe for counters</strong>, because repeated zeros are dropped and the survivors over-represent the
+nonzero cycles. A metric's class cannot be known in advance, so <strong>forward-fill onto a cycle anchor
+always</strong>.</p>
+<p><strong>Forward-fill here is exact reconstruction, not interpolation</strong> -- a stronger claim than the
+draft made, and worth stating because it settles the "is filling legitimate?" question outright.
+HA drops a row <em>only</em> when the value is unchanged, so the filled value is what the device
+published. Verified directly: <code>radio_tx_time</code> has 428 distinct values across 3264 numeric
+rows and <strong>zero</strong> surviving consecutive-equal pairs -- HA removed 126 exact repeats, and filling
+puts back precisely those 126 (<strong>[corrected 2026-09-09]</strong>: 3390 - 3264 = 126, which is what §5.1
+and §5.7 already say; "429 / 125" was off by one in both figures). Any API for this must therefore never silently interpolate; a
+<code>fill_forward</code> that could also linearly interpolate would turn an exact operation into a guess.</p>
+<h3>1.6 The useful algebra</h3>
+<p><strong>Since §9.2 landed this is a note about the CLI, not load-bearing algebra.</strong> The model's
+primitive is now window totals; <code>--cadence</code> / <code>--phase-times</code> is a front end that multiplies up,
+and the translation happens once, in <code>_build_parser</code>'s dispatch. Kept below because the trap it
+describes is real and the implementation surfaced it: <code>ha_log_metrics.py --run</code> prints both forms
+and they differ by 0.092 uA on window A, purely because cadence divides <code>T</code> by the <code>n-1</code> intervals
+between anchors while the phase means divide the totals by the <code>n</code> cycles.</p>
+<p>The two forms are <em>identical</em> provided:</p>
+<pre><code>cadence      := T / n_cycles
+phase_times  := totals / n_cycles</code></pre>
+<p>Both definitions must use the <em>same</em> <code>n_cycles</code> -- the successful-publish count of §1.4 -- or the
+per-cycle form silently mixes two different denominators. That is the only subtlety, and it is
+why the extractor computes <strong>totals as the source of truth</strong> and emits the equivalent
+cadence/phase-times pair as a derived convenience for the existing API.</p>
+<p>The extractor therefore computes totals as the source of truth and emits the equivalent
+cadence/phase-times pair for the current API. <strong>§9.2 proposes retiring that translation entirely</strong>
+by making totals the model's primitive, at which point this equivalence stops being load-bearing
+and becomes a note about the CLI convenience wrapper. Until then it is what keeps the two forms
+reconcilable -- and both definitions must use the same <code>n_cycles</code>.</p>
+<h2>2. Per-quantity extraction</h2>
+<div class="table-wrap"><table>
+<thead><tr><th>Quantity</th><th>Source</th><th>Method</th><th>Pitfall</th></tr></thead>
+<tbody>
+<tr><td>Cycle anchor</td><td>union of all per-cycle entities</td><td>cluster timestamps within 10 s -&gt; <code>n_cycles</code>, <code>cadence = T/(n-1)</code></td><td><strong>no single entity is safe</strong> -- see below</td></tr>
+<tr><td>HP awake</td><td><code>hp_awake_time</code></td><td>forward-fill, sum</td><td>already sleep-compensated by <code>hp_awake_stats.cpp</code>; do not subtract sleep again</td></tr>
+<tr><td>TX time</td><td><code>radio_tx_time</code></td><td>forward-fill, sum</td><td>per-cycle delta of <code>otRadioTimeStats.mTxTime</code>; the OT counter is uint64, the <em>published delta</em> is truncated to uint32</td></tr>
+<tr><td>RX time</td><td><code>radio_rx_time</code></td><td>forward-fill, sum</td><td>same</td></tr>
+<tr><td>CPU residual</td><td><code>awake - tx - rx</code></td><td><strong>per cycle, then sum</strong></td><td>can go negative on misaligned cycles -- clamp and report the count (0 occurrences in both fixture windows)</td></tr>
+<tr><td>LP active</td><td><em>not logged</em></td><td><code>n_polls x lp_active_time(N)</code> where <code>n_polls = T / lp_poll_period</code></td><td>see below</td></tr>
+<tr><td>LP poll period</td><td><code>heater_run_count</code>, cross-checked against the safeguard mode</td><td>two independent estimators -- see below</td><td></td></tr>
+<tr><td>Heater busy-wait</td><td>publish gap ending at each increment</td><td><strong>now derived, no longer an estimate</strong> -- see below</td><td></td></tr>
+<tr><td><code>sensor_samples</code></td><td><code>number.*_sensor_samples</code></td><td>must be constant across the window</td><td></td></tr>
+<tr><td>TX power</td><td><code>tx_power_active</code></td><td>must be constant across the window</td><td>otherwise the window is confounded</td></tr>
+<tr><td>Measured current</td><td><code>voltage</code> -&gt; <code>battery</code> %</td><td>OLS slope, reuse <code>battery_power_from_history</code></td><td><strong>apply §0 first</strong></td></tr>
+<tr><td>Temperature multiplier</td><td><code>temperature</code></td><td><code>power_model.arrhenius_multiplier()</code></td><td>dwell-weighted, not sample-weighted; already implemented correctly</td></tr>
+</tbody></table></div>
+<h3>2.1 The cycle anchor: no single entity</h3>
+<p>The first draft named <code>mqtt_client_start</code> as "the only metric safe to use as a cycle clock,
+fires unconditionally every cycle". That is wrong. It is a duration in milliseconds and HA
+dedupes it exactly like every other value. In the ss=4 window it has 3388 numeric rows where
+<code>hp_awake_time</code> has 3390 -- it is not even the densest series. The resulting cadence is 234.48 s
+from that anchor versus 234.34 s from the union.</p>
+<p>Only 0.06 % here, but the rule is unsound and will bite on a flatter window. <strong>Anchor on
+timestamp clusters over the union of the per-cycle MEASUREMENT entities.</strong> They ride one MQTT
+message, so they land close together -- measured, the whole cluster spans at most 16 ms, not the
+"about a second" the draft assumed -- and per-metric coverage falls out of the same pass for free.</p>
+<p><strong>[corrected 2026-09-09] "all per-cycle entities" is the wrong union, and §6 was not computed with
+it.</strong> Recomputed on window A:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>anchor set</th><th>n_cycles</th><th>cadence</th></tr></thead>
+<tbody>
+<tr><td>all 26 entities in the export</td><td>3395</td><td>233.996 s</td></tr>
+<tr><td>the 11 entities this pipeline reads (§6.1)</td><td>3395</td><td>233.996 s</td></tr>
+<tr><td><code>hp_awake_time</code> alone</td><td>3390</td><td>234.341 s</td></tr>
+<tr><td>the 8 per-cycle <strong>measurement</strong> entities</td><td><strong>3390</strong></td><td><strong>234.341 s</strong></td></tr>
+</tbody></table></div>
+<p>Only the last reproduces §6's <code>3390 / 234.34</code>, which §6 marks <em>exact</em>. The five phantom anchors
+come from entities whose value never changes: <code>boot_count</code>, <code>tx_power_active</code>, <code>sensor_samples</code>,
+<code>parent_link_quality</code> and <code>tx_no_ack_expiry</code> each carry a row stamped exactly on an export
+boundary (<code>2026-08-29T05:00:00.000Z</code>, and a second at <code>06:00:00.000Z</code>) that HA emits as a
+window-edge state snapshot, not as a publish. So the anchor union must be</p>
+<pre><code>PER_CYCLE_ENTITIES = ("hp_awake_time", "radio_tx_time", "radio_rx_time", "heater_run_count",
+                      "voltage", "battery", "temperature", "cca_failures")</code></pre>
+<p>-- the series that carry a fresh value most cycles -- with the guard-rail constants
+(<code>boot_count</code>, <code>tx_power_active</code>, <code>sensor_samples</code>) read but deliberately <strong>excluded from the
+anchor pass</strong>. Two other places in this document silently use the wrong union and must move with
+it: §5.2's <code>as_of</code>
+comparison (its 354.71 ms is an all-26 number; on the correct anchor set the same <code>as_of</code> gives
+371.0 ms) and §6.1's claim that an 11-entity fixture reproduces §6 bit-for-bit (it does not --
+it reproduces 3395 anchors unless the three constants are excluded from the anchor pass).</p>
+<p><strong>[corrected during implementation]</strong> an earlier revision of this section also proposed discarding
+"any row landing exactly on the export's first or last second". That would be wrong, and the
+fixtures catch it: on window A the export-start snapshot at <code>05:00:00.000Z</code> carries a row for ALL
+EIGHT measurement entities, so discarding it drops a real anchor and gives 3389 cycles against
+§6's 3390. The snapshot's TIMESTAMP is synthetic but its VALUE is a real last-known publish. The
+implementation therefore counts boundary-stamped rows per series (<code>Series.boundary_stamps</code>) and
+reports them, and never filters on them; choosing the anchor set is what solves this.</p>
+<p><strong>On the epsilon.</strong> With a 16 ms cluster spread and a 16.1 s minimum inter-publish gap (§1.1),
+anything from ~0.1 s to ~15 s works on these two windows, so 10 s is safe <em>here</em> -- but not
+"at any cadence this device runs": <code>lp_poll_interval_sec</code> is runtime-tunable, and at a poll
+period under ~10 s with <code>max_publish_gap_sec</code> at one poll the epsilon would merge real cycles.
+Make it a parameter (it already is, §5.7) and have the extractor refuse when the epsilon exceeds
+half the smallest observed gap.</p>
+<p><strong>[changed 2026-09-24]</strong> default 10 s -&gt; <strong>5 s</strong>. The 2026-09-23 export has a 14.3 s minimum gap
+(a failed publish retried one 20 s poll later, one of the pair landing late), which the refusal
+rule -- implemented as <code>smallest gap &lt; 1.5 x epsilon</code> -- turned into a Python traceback. 5 s is
+still ~300x the cluster spread. A refusal is now <code>ha_history.AnchorError</code>, and the extractor
+reports it as a refused window (exit 2) rather than raising.</p>
+<h3>2.2 LP poll period: two estimators that check each other</h3>
+<p><strong>Primary -- <code>heater_run_count</code>.</strong> It advances once per exactly 4320 LP cycles
+(<code>minutes_to_lp_cycles(1440, 20)</code>; the LP core increments <code>cycles_since_heater</code> every poll and
+resets it to 0 in the same poll that runs the heater, so the interval really is 4320 polls), so
+the period is</p>
+<pre><code>lp_poll_period = (t[last increment] - t[first increment]) / (4320 * (n_increments - 1))</code></pre>
+<p>Use the first-to-last span only. The draft's "measures the real period to within 0.1 %" conflated
+<em>measurement precision</em> with <em>agreement with the model</em>: individual heater intervals in the ss=4
+window span 20.2402-20.4141 s, a spread of +/-0.4 %, because each timestamp is quantized to the
+next successful publish. Only the endpoint span averages that down. The uncertainty is</p>
+<pre><code>+/- cadence / (4320 * (n_increments - 1))</code></pre>
+<p>which is +/-0.033 % at 8 intervals and +/-0.051 % at 5. So replace the draft's binary "fall back
+if no heater run in window" with a <strong>minimum of 3 increments</strong>, below which the estimator is
+reported with its widened error bar rather than used silently.</p>
+<p><strong>[corrected 2026-09-09] this estimator is not unbiased, and the bias is bigger than the error bar
+just quoted.</strong> Exactly one of every 4320 polls <em>is</em> the heater poll, so the span between two
+increments is <code>4320 x P + stall</code>, not <code>4320 x P</code> -- and §2.3 below measures that stall at +96 s.
+That is <code>96 / 4320</code> = <strong>+22.3 ms, +0.11 %</strong>, three times the +/-0.033 % above and in the same
+direction in both windows. As written §2.2 and §2.3 contradict each other: §2.2 tells the
+<em>safeguard</em> pool to drop the stalled gaps, then leaves the same stall inside the <em>primary</em>
+estimator. Subtracting it gives</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Window</th><th>raw span/4320</th><th>stall-corrected</th><th>model floor (<code>lp_poll_interval + lp_active_time</code>)</th></tr></thead>
+<tbody>
+<tr><td>ss=4</td><td>20.3442 s</td><td><strong>20.3219 s</strong></td><td>20.3440 s</td></tr>
+<tr><td>ss=16</td><td>21.7868 s</td><td><strong>21.7644 s</strong></td><td>21.6760 s</td></tr>
+</tbody></table></div>
+<p>Worth stating rather than quietly applying, because the corrected ss=4 figure lands 22 ms <em>below</em>
+the model's own sleep+work floor -- which is not absurd: it implies the LP timer's RTC_SLOW source
+runs about 0.11 % fast, entirely ordinary for an RC-derived clock, and it shrinks the ss=16
+anomaly from +110.8 ms to +88.4 ms. Whichever way it is resolved, the printed error bar must
+cover the stall term instead of ignoring it, and the "20.3442 vs 20.344 predicted, 0.1 %"
+agreement recorded in <code>lp_poll_period_s()</code>'s docstring is partly this bias cancelling a real
+clock offset, not a clean confirmation.</p>
+<p><strong>A second, unguarded failure mode.</strong> <code>heater_high_rh_trigger_minutes: 60</code> (180 polls) fires the
+heater off-schedule whenever calibrated RH stays above <code>kHighRhThreshold</code> (90 %) that long, and it
+resets <code>cycles_since_heater</code> too -- so one interval becomes short and the endpoint-span estimator
+is silently wrong by whatever fraction that is. Neither fixture window trips it (max RH 80.3 %
+and 72.0 %), so this path has <strong>no test coverage at all</strong>, on an outdoor sensor where &gt;90 %RH is
+a normal night. §4 gains a per-interval consistency check for it.</p>
+<p><strong>Cross-check and fallback -- the safeguard-mode gap.</strong> Roughly 1900 samples instead of 8
+intervals. Take the densest 5 s bin of inter-publish gaps, pool the gaps within +/-10 s of it,
+and divide the <strong>p90</strong> of that pool by <code>k = round(mode / lp_poll_period)</code>:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Window</th><th>heater estimator</th><th>safeguard p90 / k</th><th>disagreement</th></tr></thead>
+<tbody>
+<tr><td>ss=4</td><td>20.3442 s</td><td>20.3559 s (k=15)</td><td>+0.057 %</td></tr>
+<tr><td>ss=16</td><td>21.7868 s</td><td>21.7928 s (k=15)</td><td>+0.028 %</td></tr>
+</tbody></table></div>
+<p>p90 specifically, and this is empirical: the median of the pool reads 0.36-0.40 % <strong>low</strong> in both
+windows because threshold-triggered publishes are always <em>early</em> and contaminate the low side,
+while p95 and above read 0.6-1.8 % high because outage-stretched gaps contaminate the top. p90
+lands within 0.06 % of the unbiased heater estimator in both windows independently.</p>
+<p>Exclude the gaps ending at a heater increment from the pool -- they carry the §2.3 stall.</p>
+<p><code>k</code> is an integer and both estimators must agree on it. If <code>round(mode / lp_poll_period)</code> is not
+within 0.1 of an integer, something is wrong with the window and the extractor should say so
+rather than pick a number.</p>
+<p>The script then emits</p>
+<pre><code>--lp-poll-interval (measured_period - lp_active_time(N))</code></pre>
+<p>so the model's internal <code>sleep + work</code> reconstruction lands on the measured period rather than
+the nominal one. On the fixtures that yields 20.0002 s (ss=4, i.e. exactly the configured 20 s)
+and 20.1108 s (ss=16) -- reproducing the known +110.8 ms ss=16 anomaly already documented in
+<code>lp_poll_period_s()</code>'s docstring, from a completely independent code path.</p>
+<p><strong>This subtraction is a workaround, not a design.</strong> It exists only because the model's flag is the
+sleep duration rather than the period, so a measured quantity has to round-trip through a modelled
+one. §9.1 removes it by having the model take <code>--lp-poll-period</code> directly; when that lands, delete
+this paragraph and emit the measured 20.3442 s / 21.7868 s unchanged.</p>
+<h3>2.3 Heater busy-wait: derived, not estimated</h3>
+<p>The first draft listed this under "known-imperfect" as permanently unmeasurable. It is not. The
+LP core's post-heater busy-wait stalls the next publish by its own duration, so the gap <strong>ending
+at</strong> the increment's publish measures it directly:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Window</th><th>stalled gaps</th><th>safeguard mode</th><th>busy-wait</th></tr></thead>
+<tbody>
+<tr><td>ss=4</td><td>401, 401, 401, 400, 400 s</td><td>304.1 s</td><td><strong>+96 s</strong> (n=5 of 9)</td></tr>
+<tr><td>ss=16</td><td>421, 423, 423, 428 s</td><td>325.5 s</td><td><strong>+97 s</strong> (n=4 of 6, see below)</td></tr>
+</tbody></table></div>
+<p>Two independent windows at different LP periods agree to 1 s, and the answer decomposes cleanly:
+<code>kRhSettleMs</code> = 90 s (<a href="../../components/lp_sensor_core/lp_core/main.cpp#L92"><code>lp_core/main.cpp:92</code></a>)
+plus about three <code>kCooldownPollMs</code> iterations. The <code>~110 s</code> figure in <code>device_total_ua()</code>'s
+KNOWN OMISSION note is therefore ~13 % high, and the omission can be closed.</p>
+<p>Two implementation notes, both of which cost a debugging session if missed:</p>
+<ul>
+<li>Use the gap <strong>ending at</strong> the increment, not the one starting at it. The count is published in
+the same message as the sensor values, so the increment's timestamp <em>is</em> an anchor;
+<code>bisect_right(anchors, ts) - 1</code> silently returns the wrong side and yields 303 s instead of
+401 s. This was the first draft reviewer's own mistake -- it is easy to make.</li>
+<li>Only 5 of 9 and 4 of 6 increments are usable. The heater perturbs T and RH, so the post-heater
+reading often trips a dT/dRH threshold and publishes early, splitting the stall across two
+gaps. Keep only increments whose ending gap exceeds the safeguard mode by a clear margin;
+median those. <strong>[corrected 2026-09-09]</strong> the draft's rule was "exceeds the safeguard mode",
+which does not reproduce its own "4 of 6": window B's six ending gaps are 421.1 / 357.0 /
+423.2 / 422.5 / 229.8 / 428.4 s and 357.0 s does exceed the 325.5 s mode, so that rule keeps
+five. Use <code>mode + 50 s</code> (window A: 158.4 / 137.5 / 401.4 / 400.6 / 177.8 / 400.9 / 217.9 /
+399.9 / 400.0 -&gt; the same 5 either way; window B -&gt; 4). The median is +96/+97 s under both
+cuts, so this changes the rule's honesty, not the answer.</li>
+</ul>
+<h3>2.4 <code>unavailable</code> and <code>unknown</code></h3>
+<p>Absent from the first draft, and present in <strong>every entity of both fixture windows</strong> -- 3 to 4
+occurrences each for the per-cycle sensors (more for the text/binary entities, whose every row is
+non-numeric).</p>
+<p><strong>They are HA restarts, not <code>expire_after</code> firing, and the distinction was checked rather than
+assumed.</strong> The firmware sets <code>expire_after = 2 x safeguardWakeSec = 2 x (14+3) x 20 = 680 s</code>
+(<a href="../../main/main.cpp#L346"><code>main.cpp:346</code></a>). If expiry were the cause, the silence preceding each
+flag would be a constant ~680 s. Measured, the silences are 224 / 263 / 505 / 558 s (window A) and 376 / 421 / 7251 s (window B)
+-- and 224 s is well under any plausible expiry. (<strong>[corrected 2026-09-09]</strong>: the draft listed
+"224 / 377 / 505 / 558 / 7251" as if complete; it omits window A's 263 s and window B's 421 s
+flags. The argument is unaffected -- two more inconsistent values make it stronger.) Inconsistent silence with every entity flipping within 0.4 s of
+the others (measured spread 0.32-0.37 s, not the "0.3 s" the draft rounded to) is the signature of
+HA restarting, which marks entities unavailable immediately regardless of how recently they
+published.</p>
+<p>Three things break without explicit handling:</p>
+<ul>
+<li><strong>Guard rails read as value comparisons.</strong> <code>boot_count</code> reads <code>[272, "unavailable", 272]</code>. A
+naive float parse raises; a naive "is it flat?" reports a reboot that never happened.</li>
+<li><strong><code>heater_run_count</code> goes <code>9 -&gt; unavailable -&gt; 9</code>.</strong> A "count the transitions" implementation
+double-counts an increment and corrupts §2.2 outright. Count only <code>v[i] == v[i-1] + 1</code> over the
+numeric subsequence.</li>
+<li><strong>Forward-filling across the gap.</strong> Harmless for an HA restart, wrong for a real device outage
+-- and the two are <strong>not</strong> distinguishable from the CSV. Window A's blackouts are 41.9 / 48.6 /
+77.8 / 79.4 s, sitting inside anchor gaps of 304.8 / 606.9 / 582.9 / 303.8 s respectively.
+<strong>[corrected 2026-09-09]</strong> the draft listed three blackouts and said "each sits inside a ~600 s
+anchor gap"; there are four, and only two of them do -- the other two are contained entirely
+within an ordinary safeguard-length gap. That makes the point <em>sharper</em>, not weaker: a blackout
+need not disturb the cycle rhythm at all, so gap length is not a usable discriminator either. So
+the extractor must not try to classify them: it takes a dwell cap as a <em>parameter</em>, holds within
+it, yields <code>None</code> past it, and <em>reports</em> blackout count and duration alongside every anchor gap
+over the safeguard mode.</li>
+</ul>
+<p><strong>On the dwell cap.</strong> <code>arrhenius_multiplier()</code> already hardcodes 7200 s for the sibling problem,
+and reusing it keeps one number in the codebase. But it is a <em>chosen</em> threshold, not a derived
+one -- the tempting derivation ("7251 s of silence preceded a flag, so 7200 s is <code>expire_after</code>")
+is a coincidence, and the paragraph above is why. The honest rationale is that the safeguard mode
+is 304-326 s, so anything beyond ~20x that is certainly a gap and not a de-duplicated repeat.
+Keep it a named parameter so a future window can move it without touching the logic.</p>
+<p><strong>An unrelated observation this turned up, worth its own investigation.</strong> During the 2 h 11 m
+outage in window B (§1.4), HA did <em>not</em> mark the entities unavailable at 680 s as configured --
+the flag appears 7251 s in, alongside all the others. Either the published <code>expire_after</code> is not
+taking effect in HA, or it is not the value the firmware computes. That is a discovery-config
+question, not a blocker for this plan, but it means <code>expire_after</code> cannot currently be relied on
+to mark real outages.</p>
+<h2>3. Uncertainty budget</h2>
+<p>New section. The draft used the bootstrap figure only as a window-length gate; it belongs in
+every number the script prints.</p>
+<p>The 24 h residual block bootstrap gives <strong>a 95 % interval of +/-0.077 mA at 9 days</strong> (that figure
+comes from the 2026-08-29-&gt;09-07 power-budget report, which states the confidence level; the draft
+quoted it bare, and §5.3's <code>BOOTSTRAP_UA = 77.0</code> sitting next to a <code>+/-</code> reads as 1 sigma, which it
+is not -- label it). Against a 600 uA measurement that is <strong>+/-13 %</strong> -- larger than the §0 unit
+bug (-5.9 %), larger than the temperature correction (-10.8 % on the ss=4 window), and roughly
+twice <code>SLEEP_CURRENT_UA</code>.</p>
+<p><strong>[corrected 2026-09-09] the number is method-sensitive and the extractor must pin the method.</strong>
+Re-running a 24 h residual block bootstrap over 2000 replications on the same window reproduces
+the point estimate exactly (600.2 uA fitting HA's <code>battery</code> % series directly, with no voltage
+anywhere -- an independent confirmation of §0) but gives 1 sigma = 26-29 uA and a 95 % half-width
+of ~56 uA, against the report's 77 uA; the gap is block-boundary construction. At 56 uA the
+ordering above still holds against the §0 bug and <code>SLEEP_CURRENT_UA</code> but <strong>not</strong> against the
+temperature correction (65 uA), so §3's rhetorical ranking is inside its own reproduction spread.
+Fix by fixing the recipe: state block length, replication count, and confidence level in
+<code>ha_history.py</code>, and print the interval rather than a bare <code>+/-</code>.</p>
+<p>So: the measurement side carries +/-13 %, and the model side carries a <code>LP_ACTIVE_CURRENT_UA</code>
+that is a guess spanning 1.4-14.7 mA. Quoting either to four significant figures invites a future
+reader to chase differences that are noise. <strong>Every measured quantity the extractor prints must
+carry its error bar, and §6's fixtures carry tolerances.</strong> The derived phase times are the
+precise part of this pipeline (they are sums of logged values, good to ~0.1 %); the reconciliation
+against a decay measurement is the imprecise part. The output must not present them in the same
+typeface.</p>
+<h2>4. Guard rails</h2>
+<p>Every one of these has already invalidated a window in this project. <strong>Fatal by default, with a
+<code>--force</code> escape hatch</strong> -- see §8 Q3.</p>
+<ul>
+<li><code>boot_count</code> not flat -&gt; reboot or OTA inside the window, measurement invalid</li>
+<li><code>tx_power_active</code> not constant -&gt; mixed operating points</li>
+<li><code>sensor_samples</code> not constant -&gt; mixed operating points</li>
+<li><code>unavailable</code>/<code>unknown</code> runs longer than the dwell cap -&gt; real outage, not an HA restart; report
+the count and total duration either way</li>
+<li>per-metric coverage below threshold -&gt; report it; never silently average a sparse series</li>
+<li>fewer than 3 <code>heater_run_count</code> increments -&gt; LP period falls back to the safeguard estimator
+with a widened error bar (§2.2), not to the nominal
+<strong>[2026-09-24] the fallback was never implemented.</strong> With 2 increments the heater estimator
+runs on its one interval (its error bar widens by itself); with fewer, the new fatal rail
+"LP period measured" refuses the window, and <code>--force</code> runs the model on the NOMINAL period.
+Before that, such a window crashed on <code>findings.lp</code> being None.</li>
+<li><strong>[added 2026-09-09]</strong> any single <code>heater_run_count</code> interval more than 1 % off the median
+interval -&gt; a humidity-triggered heater run reset <code>cycles_since_heater</code>, so the endpoint-span
+estimator of §2.2 is measuring fewer than <code>4320 x (n-1)</code> polls. Fatal: it corrupts the primary
+LP-period estimator silently. (Window A's eight intervals span 20.2402-20.4141 s, +/-0.43 %, so
+a 1 % cut passes both fixtures with margin.)</li>
+<li>the two LP estimators disagree by more than 0.5 %, or <code>k</code> is not within 0.1 of an integer</li>
+<li>window shorter than ~5 days -&gt; the bootstrap gives +/-0.077 mA at 9 days; shorter windows are
+not worth quoting</li>
+<li>counter wraparound on <code>radio_tx_time</code> / <code>radio_rx_time</code>. Note the risk is <em>not</em> where the draft
+put it: the OT counters are uint64 us, and it is the <strong>published per-cycle delta</strong> that is
+truncated to uint32 (<a href="../../main/net/openthread_link.cpp#L260"><code>openthread_link.cpp:260</code></a>). A cycle
+would need 71.6 minutes of pure radio time to wrap, which only a multi-hour outage could
+approach -- and it cannot be detected from the delta alone, only inferred from the gap length.</li>
+<li>outliers integrated <strong>separately</strong> and reported as their own uA contribution, so they are
+visible rather than buried. ss=4 window: 15 cycles over 5 s totalling 297.8 s, which is 9.1 %
+of all HP-awake time and about 12 uA rail / 11 uA battery at the mid CPU current.</li>
+</ul>
+<h2>5. Files</h2>
+<p>Standard library only, per the project's standing no-dependency rule. <code>ota_push.py</code> imports
+<code>paho.mqtt</code>, so that rule is scoped to the analysis tools, not the repo.</p>
+<h3>5.1 <code>tools/ha_history.py</code> (new, shared)</h3>
+<p>CSV -&gt; per-entity series; cycle anchoring; forward-fill; as-of join; dwell weighting; the §2.4
+blackout policy. Both <code>battery_power_from_history.py</code> and the new extractor need this, so it
+<strong>removes the duplicate rather than adding a third copy</strong>.</p>
+<pre><code>NOT_A_NUMBER    = ("unavailable", "unknown")   # HA's two non-value states
+MAX_HOLD_S      = 7200.0                       # dwell cap; see 2.4 -- chosen, not derived
+CYCLE_EPSILON_S = 10.0                         # anchor cluster width; see 2.1 (5.0 since 2026-09-24)
+
+Blackout   = namedtuple("Blackout", "start end seconds marker")
+Series     = namedtuple("Series", "name entity_id samples blackouts")
+Export     = namedtuple("Export", "path device_prefix series")
+Column     = namedtuple("Column", "name values sampled held missing")
+CycleTable = namedtuple("CycleTable", "anchors columns epsilon_s max_hold_s")</code></pre>
+<p>A <strong>series</strong> is <code>Series.samples</code>: a chronological list of plain <code>(datetime, float)</code> 2-tuples,
+numeric rows only. Deliberately a plain tuple rather than a record type, because that is exactly
+what <code>power_model.arrhenius_multiplier()</code> already unpacks -- so
+<code>arrhenius_multiplier(export.series["temperature"].samples)</code> works with no adapter.</p>
+<p>A <strong>cycle-anchored table</strong> is <code>CycleTable</code>: <code>anchors</code> is a list of datetimes, <code>columns</code> maps short
+name -&gt; <code>Column</code>, and each <code>Column.values</code> is the same length as <code>anchors</code> with entries <code>float</code> or
+<code>None</code>. Column-major, because every consumer sums or means a whole column and the CPU residual is
+a zip of three of them.</p>
+<p><code>Column.sampled / held / missing</code> split a word §1.5 overloads. <code>sampled/len(anchors)</code> is
+"coverage" -- 96.3 % on <code>radio_tx_time</code> is a <em>de-duplication rate</em>, entirely normal. <code>missing</code> is
+genuinely absent data, and is 0 on every timing series in both windows. The invariant
+<code>sampled + held + missing == len(anchors)</code> makes every filled cell auditable: <code>held</code> is exactly
+the count of HA-dropped repeats put back, which on window A's <code>radio_tx_time</code> is 125 -- §1.5's
+proof, now a runtime assertion instead of a note.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Function</th><th>Purpose</th></tr></thead>
+<tbody>
+<tr><td><code>parse_timestamp(text)</code></td><td>ISO-with-<code>Z</code> -&gt; aware datetime</td></tr>
+<tr><td><code>load_export(path, device_prefix=None)</code></td><td>CSV or <code>.csv.gz</code> -&gt; <code>Export</code>; sorts, splits numeric from blackouts</td></tr>
+<tr><td><code>device_prefix_of(entity_ids)</code></td><td>common prefix of domain-stripped ids, trimmed to the last <code>_</code></td></tr>
+<tr><td><code>series_for(export, name, required=True)</code></td><td>one <code>Series</code> by exact short name</td></tr>
+<tr><td><code>short_names(export)</code></td><td>sorted short names, for <code>--list-entities</code></td></tr>
+<tr><td><code>cycle_anchors(export, names, epsilon_s=...)</code></td><td>union of timestamps -&gt; cluster starts (§2.1)</td></tr>
+<tr><td><code>cycle_table(export, anchors, names, epsilon_s=..., max_hold_s=...)</code></td><td><strong>cluster-scoped</strong> assign-then-hold -&gt; <code>CycleTable</code></td></tr>
+<tr><td><code>as_of(series, stamp, max_hold_s=..., stamps=None)</code></td><td>most-recent-at-or-before, <code>None</code> past the cap</td></tr>
+<tr><td><code>as_of_join(stamps, series, max_hold_s=...)</code></td><td>vectorised <code>as_of</code>, for <strong>independent</strong> series</td></tr>
+<tr><td><code>dwell_weighted_mean(samples, max_dwell_s=...)</code></td><td>the <code>arrhenius_multiplier</code> weighting, minus the Arrhenius</td></tr>
+<tr><td><code>anchor_gaps(anchors, min_seconds=None)</code></td><td><code>[(start, end, seconds)]</code></td></tr>
+<tr><td><code>gap_histogram(anchors, bin_s=5.0)</code></td><td>feeds the §2.2 safeguard-mode detector</td></tr>
+<tr><td><code>constant_value(series, allow_blackouts=True)</code></td><td><code>(value, complaint_or_None)</code> -- the guard-rail primitive</td></tr>
+<tr><td><code>monotone_increments(series)</code></td><td>rows where <code>v[i] == v[i-1] + 1</code> over the numeric subsequence (§2.4)</td></tr>
+<tr><td><code>column_total(column)</code> / <code>column_mean(column)</code></td><td>sum / mean over non-<code>None</code> entries</td></tr>
+<tr><td><code>blackouts_over(series, seconds)</code></td><td>blackout runs longer than a threshold</td></tr>
+<tr><td><code>load_series(path)</code></td><td>back-compat shim: <code>(voltages, temperatures)</code> exactly as today</td></tr>
+</tbody></table></div>
+<h3>5.2 Two fill primitives, not one flagged function</h3>
+<p>This is the load-bearing API decision and it is measured, not stylistic. All ~18 per-cycle
+entities ride one MQTT publish, so they land within about a second of each other but not in a
+fixed order. As-of joining them onto the cluster's first timestamp shifts any entity that
+published <em>after</em> the anchor back by a whole cycle:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Method</th><th>RX mean</th><th>negative CPU residuals</th></tr></thead>
+<tbody>
+<tr><td><code>as_of</code> onto union anchors</td><td>371.0 ms</td><td><strong>12</strong></td></tr>
+<tr><td><code>cycle_table</code> (cluster-scoped)</td><td><strong>364.25 ms</strong></td><td><strong>0</strong></td></tr>
+</tbody></table></div>
+<p><strong>[corrected 2026-09-09]</strong> the draft's 354.71 ms is an all-26-entity-anchor number (recomputed:
+354.55 ms, 12 negatives) and so is not comparable with the 364.25 ms beside it, which is a
+§6-anchor number; on the §6 anchor set (§2.1) the same <code>as_of</code> gives 371.0 ms. The twelve
+fabricated negatives are identical under both anchor sets, so the conclusion is untouched -- only
+the size and sign of the RX error move, from -2.6 % to +1.9 %.</p>
+<p>Only the second reproduces §6. A ~2 % error in RX and twelve fabricated negative residuals is
+too easy to introduce from a single wrong keyword argument, so the two operations get two names
+and two docstrings that point at each other:</p>
+<ul>
+<li><strong><code>cycle_table(...)</code></strong> for series <strong>co-published with the anchor</strong>. Assigns the last sample in
+<code>[anchor, anchor + epsilon_s)</code>; only if the entity published nothing in that cluster does it
+hold the previous value forward, and only within <code>max_hold_s</code>.</li>
+<li><strong><code>as_of(...)</code> / <code>as_of_join(...)</code></strong> for series <strong>independent of the anchor</strong> -- temperature
+against voltage in <code>battery_power_from_history</code>. Its docstring must say in as many words: not
+for per-cycle metrics, use <code>cycle_table</code>, and here is what it costs.</li>
+</ul>
+<p>There is deliberately <strong>no interpolation code in the module and no <code>method=</code> parameter</strong> for
+anyone to add one to. §1.5 establishes that filling is exact reconstruction; the way to keep it
+that way is to make the alternative unimplemented rather than discouraged.</p>
+<h3>5.3 <code>tools/ha_log_metrics.py</code> (new)</h3>
+<pre><code>PER_CYCLE_ENTITIES        = (...)    # section 2.1's eight measurement entities; anchor union
+GUARD_ENTITIES            = (...)    # boot_count / tx_power_active / sensor_samples: read, but
+                                     # NEVER anchored on -- they carry export-boundary rows
+HEATER_TICKS_PER_STEP     = 4320     # minutes_to_lp_cycles(1440, 20), main/main.cpp
+MIN_HEATER_INCREMENTS     = 3        # 2.2
+LP_ESTIMATOR_DISAGREEMENT = 0.005    # 0.5 %
+OUTLIER_THRESHOLD_MS      = 5000.0
+MIN_WINDOW_DAYS           = 5.0
+BOOTSTRAP_UA              = 77.0     # 24 h residual block bootstrap, 95 % interval, 9 d; sec 3
+HEATER_INTERVAL_TOLERANCE = 0.01     # 1 %; catches an off-schedule high-RH heater run, sec 2.2
+
+Window      = namedtuple("Window", "path start end seconds n_cycles cadence_s table")
+PhaseTotals = namedtuple("PhaseTotals", "tx_s rx_s cpu_s awake_s negatives outlier_count outlier_s")
+LpPeriod    = namedtuple("LpPeriod", "seconds source uncertainty k cross_check disagreement")
+Measured    = namedtuple("Measured", "ua ua_corrected mean_v pct_delta hours bootstrap_ua")
+Guard       = namedtuple("Guard", "name ok detail")
+Findings    = namedtuple("Findings", "window phases lp measured multiplier heater_stall_s guards")</code></pre>
+<div class="table-wrap"><table>
+<thead><tr><th>Function</th><th>Purpose</th></tr></thead>
+<tbody>
+<tr><td><code>build_window(export, epsilon_s=..., max_hold_s=...)</code></td><td>anchors + <code>CycleTable</code> + <code>cadence = T/(n-1)</code></td></tr>
+<tr><td><code>phase_totals(window, outlier_ms=...)</code></td><td>per-cycle <code>awake-tx-rx</code>, clamp, sum, count negatives and outliers</td></tr>
+<tr><td><code>safeguard_mode(window, lp_period_s=None)</code></td><td><code>(mode_s, share, pool)</code> -- densest 5 s bin, pooled +/-10 s</td></tr>
+<tr><td><code>lp_period_from_heater(export, window, ticks=...)</code></td><td>primary estimator + its error bar</td></tr>
+<tr><td><code>lp_period_from_safeguard(window, mode_s, nominal_period_s)</code></td><td>p90 of the pool / integer <code>k</code></td></tr>
+<tr><td><code>resolve_lp_period(export, window, sensor_samples)</code></td><td>picks primary, cross-checks -&gt; <code>LpPeriod</code></td></tr>
+<tr><td><code>lp_poll_interval(lp_period_s, sensor_samples)</code></td><td><code>period - power_model.lp_active_time_s(N)</code></td></tr>
+<tr><td><code>heater_stall_seconds(export, window, mode_s)</code></td><td>median of gaps <strong>ending at</strong> each increment, minus mode</td></tr>
+<tr><td><code>measured_current(export)</code></td><td>delegates to <code>battery_power_from_history</code></td></tr>
+<tr><td><code>check_guards(export, window, phases, lp)</code></td><td><code>[Guard]</code>, in §4 order</td></tr>
+<tr><td><code>derive(export, ...)</code></td><td>one <code>Findings</code> -- the whole extraction, no printing</td></tr>
+<tr><td><code>model_command_line(findings)</code></td><td>the <code>power_model.py ...</code> string</td></tr>
+<tr><td><code>report(findings, run_model=True, stream=sys.stdout)</code></td><td>the printer</td></tr>
+<tr><td><code>_build_parser()</code> / <code>main(argv=None)</code></td><td>CLI</td></tr>
+</tbody></table></div>
+<p>Namedtuple returns throughout, so callers write <code>phases.rx_s</code> and nobody needs the
+<code>a, b, c = f()</code> unpack the project's one-declaration-per-line rule forbids.</p>
+<h3>5.4 <code>tools/battery_power_from_history.py</code> (refactor -- a prerequisite, not a side effect)</h3>
+<p>The file has ~25 top-level statements and <strong>no <code>if __name__ == "__main__"</code> guard</strong>, with
+<code>CSV_PATH = "voltage_history.csv"</code> at module scope, so <code>import battery_power_from_history</code> runs
+the whole analysis -- printing eight lines of unrelated output when the cwd happens to be the repo
+root (verified), and raising <code>FileNotFoundError</code> from anywhere else. The silent-success case is
+the worse of the two. §2's "reuse <code>battery_power_from_history</code>" is
+blocked until this is split.</p>
+<ul>
+<li><strong>Stays:</strong> <code>etalon_soc</code>, <code>voltage_to_percent</code>, <code>ordinary_least_squares</code>,
+<code>temperature_corrected_fit</code>, <code>BATTERY_CURVE</code>.</li>
+<li><strong>Moves out:</strong> <code>load_series</code> -&gt; <code>ha_history</code> (re-exported here, so any existing import keeps
+working); <code>CSV_PATH</code> -&gt; an argparse <code>--csv</code> default.</li>
+<li><strong>New:</strong> <code>decay_fit(readings)</code>, <code>join_temperatures(...)</code>, <code>print_decay(fit)</code>,
+<code>print_temperature_correction(...)</code>, <code>_build_parser()</code>, <code>main(argv=None)</code>, and the guard.</li>
+<li><strong>Back-compat:</strong> with no arguments it still reads <code>voltage_history.csv</code> from the cwd and prints
+the same eight lines. Nothing in the repo imports either module, so the CLI text is the entire
+compatibility surface.</li>
+</ul>
+<p><strong>Pack constants land in <code>power_model.py</code></strong>, not a new module -- it already carries the
+best-documented copies with the capacity-parameter essay attached, and a fourth file is churn.
+The import forces a resolution that is worth stating because it <em>is</em> the §0 mechanism:
+<code>battery_power_from_history.PACK_MEAN_VOLTAGE = 3.7</code> is a misnamed duplicate of
+<code>power_model.PACK_NOMINAL_VOLTAGE</code>, <strong>not</strong> of <code>power_model.PACK_MEAN_VOLTAGE = 3.931</code>. Bind the
+nominal, or the byte-identity test in §5.5 fails on the first run -- which is the point of having
+it.</p>
+<h3>5.5 Sequencing: two commits, and why the order matters</h3>
+<p>Byte-identity and §0 are in direct conflict: §0 <em>deliberately</em> changes the printed number
+(<code>voltage_history.csv</code>: 0.437 -&gt; 0.483 mA; window A: 0.565 -&gt; 0.600 mA). So:</p>
+<ol>
+<li><strong>Pure extraction.</strong> Functions, main guard, <code>--csv</code>, shared <code>load_series</code>, shared pack
+constants. Gate: CLI stdout is byte-identical. This is the only mechanically checkable
+correctness property the refactor has -- do not spend it.</li>
+<li><strong>The unit fix.</strong> One line, plus a <code>CAUTION</code> block in the module docstring in exactly the
+register <code>power_model.py</code> already uses for its 2026-09-09 constant changes, listing the
+old -&gt; new pairs for every window quoted in <code>project_power_estimates</code>. The regression
+expectation is re-blessed in the same commit, so the diff shows the number moving next to the
+reason.</li>
+</ol>
+<p>Mixing them makes the extraction unreviewable, because every changed digit could be either the
+intended fix or a refactor slip.</p>
+<p>Five details in the current code will silently move the last printed digit if "cleaned up", and
+all must be preserved through commit 1: <code>total_hours = hours[-1]</code> (not last-minus-first);
+<code>pct_start</code> is the regression <em>intercept</em>, not <code>percents[0]</code>; <code>mean_v</code> is over all readings while
+the corrected fit runs on the joined subset and still divides by that same <code>mean_v</code>;
+<code>runtime_days</code> keeps the <em>energy</em> form because that is where the 3.7 cancels (§0); and the
+<code>len(matched_hours) &gt; 100</code> gate is <code>&gt;</code>, not <code>&gt;=</code>.</p>
+<p><strong>Also in the §0 commit:</strong> <code>power_model.py</code>'s docstring and its <code>--help</code> epilog examples quote the
+pre-§0 565 / 1169 uA, and <code>MEASURED_PHASE_TIMES_S</code>'s comment quotes the unfilled phase times
+<code>(0.09913, 0.36428, 0.49810)</code>. The filled equivalents are <code>(0.09901, 0.36425, 0.49826)</code>. That
+comment also says "means over 3391 cycles"; §6 establishes 3390. Update all four spots, or the
+model's own examples contradict the extractor's output on day one.</p>
+<h3>5.6 Entity naming: exact keys, not <code>endswith</code></h3>
+<p><code>device_prefix_of()</code> takes the common prefix of the domain-stripped ids trimmed back to the last
+<code>_</code>, which yields <code>esp32_ot_mqtt_outdoor_</code> on both windows (26 entities each, spanning <code>sensor.</code>,
+<code>number.</code> and <code>binary_sensor.</code>), and returns <code>""</code> when fewer than two entities make it meaningful.
+Series are then keyed by <strong>exact</strong> short name.</p>
+<p>This is not cosmetic, though it is a latent hazard rather than a live bug: the two suffixes the
+current code actually matches (<code>_voltage</code>, <code>_temperature</code>) are unambiguous in every export here.
+One step further and they are not -- <code>endswith("_signal_strength")</code> matches both <code>signal_strength</code>
+and <code>uplink_signal_strength</code>, and <code>endswith("_mqtt_state_publish")</code> matches
+<code>mqtt_state_publish_raw</code>; all four are present in every metrics export. Exact keying removes the
+failure mode before it is reached instead of documenting it.
+<code>series_for(..., required=True)</code> raises with the available names listed; <code>--device PREFIX</code>
+overrides the inference.</p>
+<p>A single-entity export has no <code>entity_id</code> column; its one series is stored under the empty name
+and <code>series_for()</code> resolves any requested name to it, since such an export cannot be ambiguous.
+All 18 exports currently in the repo carry <code>entity_id</code>, so this path has <strong>no real-data
+coverage</strong> and needs an explicit synthetic fixture.</p>
+<h3>5.7 CLI and output</h3>
+<pre><code>ha_log_metrics.py --csv metrics_history_2026-08-29__to__2026-09-07.csv --run</code></pre>
+<div class="table-wrap"><table>
+<thead><tr><th>Flag</th><th>Default</th><th>Purpose</th></tr></thead>
+<tbody>
+<tr><td><code>--csv PATH</code></td><td><em>required</em></td><td>HA history export (<code>.csv</code> or <code>.csv.gz</code>)</td></tr>
+<tr><td><code>--device PREFIX</code></td><td>inferred</td><td>override the entity-prefix inference (§5.6)</td></tr>
+<tr><td><code>--sensor-samples N</code></td><td>from <code>number.*_sensor_samples</code></td><td>override when the entity is absent</td></tr>
+<tr><td><code>--tx-power DBM</code></td><td>from <code>tx_power_active</code></td><td>ditto</td></tr>
+<tr><td><code>--capacity MAH</code></td><td><code>power_model.PACK_CAPACITY_MAH</code></td><td>passed through to the model</td></tr>
+<tr><td><code>--cycle-epsilon SECONDS</code></td><td><code>10.0</code> (<code>5.0</code> since 2026-09-24)</td><td>anchor cluster width (§2.1)</td></tr>
+<tr><td><code>--max-hold SECONDS</code></td><td><code>7200.0</code></td><td>forward-fill dwell cap (§2.4)</td></tr>
+<tr><td><code>--outlier-threshold MS</code></td><td><code>5000.0</code></td><td>per-cycle HP-awake outlier cut</td></tr>
+<tr><td><code>--start ISO</code> / <code>--end ISO</code></td><td>none</td><td>trim the window without re-exporting</td></tr>
+<tr><td><code>--temperature-corrected</code></td><td>off</td><td>reconcile against the temperature-corrected current</td></tr>
+<tr><td><code>--run</code> / <code>--no-run</code></td><td><code>--run</code></td><td>invoke <code>power_model.summarize()</code> inline (§8 Q1)</td></tr>
+<tr><td><code>--list-entities</code></td><td>off</td><td>print short names and row counts, then exit</td></tr>
+<tr><td><code>--force</code></td><td>off</td><td>downgrade fatal guard rails to warnings (§8 Q3)</td></tr>
+<tr><td><code>--quiet</code></td><td>off</td><td>emit only the <code>power_model.py</code> command line, for scripting</td></tr>
+</tbody></table></div>
+<p><code>--run</code> calls <code>power_model.summarize()</code> in-process rather than re-shelling -- same module, no argv
+round-trip -- while the printed command line stays the reproducible artifact.</p>
+<p>Three properties of the output that are design rather than formatting:</p>
+<ol>
+<li><strong>Every derived line carries its provenance inline</strong> -- <code>cadence 234.34 s = T/(n-1)</code>,
+<code>poll period 20.3442 s +/-0.033 % (heater_run_count, 8 increments x 4320 ticks)</code>,
+<code>sampled 3264/3390 (96.3 %), held 126, missing 0</code>. A number pasted into a memory file then
+arrives with its derivation attached, which is the failure mode this project's records show.</li>
+<li><strong>Precision is typography.</strong> Phase totals are sums of logged values, good to ~0.1 %, and print
+to two decimals. The measured current is +/-13 % and prints as <code>600 uA +/-77 uA</code> -- three
+significant figures at most, never four. §3 asks for this; making it a formatting rule is how
+it survives contact with a hurried edit.</li>
+<li><strong>The command line prints even on <code>--run</code>, and even under <code>--force</code></strong> (annotated
+<code># FORCED: boot_count not flat</code>). A reproducible artifact must be reproducible, and a forced
+run must be self-incriminating in shell history.</li>
+</ol>
+<p>Guard-rail behaviour: a failed rail prints the guard block, exits <strong>2</strong>, and prints nothing else --
+no partial numbers to copy. Under <code>--force</code> every <code>[fail]</code> becomes <code>[FORCED]</code>, the banner is
+printed both before <em>and</em> after the numbers, and each violation appears as a comment on the emitted
+command line. Exit codes: <code>0</code> clean, <code>1</code> warnings, <code>2</code> fatal, <code>3</code> forced-past-fatal, so a wrapper
+can tell "quotable" from "experiment" without parsing text. <code>--force</code> never suppresses a warning.</p>
+<p>One asymmetry worth stating: the LP-estimator disagreement and non-integer <code>k</code> checks are fatal,
+while low per-metric coverage is only a warning. Coverage is a property of HA de-duplication
+(96.3 % is normal, not degraded), whereas two independent LP-period estimators disagreeing means
+one is measuring something other than what it claims -- which invalidates <code>--lp-poll-interval</code>,
+and through <code>sensor_samples_extra_ua()</code> that is a ~147 uA term, a quarter of the budget.</p>
+<h2>6. Verification</h2>
+<p>Regression fixtures recomputed under the definitions above. The script must reproduce these
+within the stated tolerance or it is wrong.</p>
+<p><strong>Re-verified 2026-09-09</strong>, independently, from the raw CSVs: every value in both tables below
+reproduces, <em>provided</em> the anchor is the eight-entity per-cycle measurement union of §2.1. Under
+the draft's "all per-cycle entities" wording window A gives 3395 / 233.996 s instead, which is why
+§2.1 now names the set explicitly. Two mean values below are <code>total / (n - 1)</code> rather than
+<code>total / n</code> because one cycle in window B has a <code>None</code> in <code>radio_tx_time</code>; both forms sit inside
+the +/-0.1 % tolerance, but the extractor must state which it uses.</p>
+<p><strong>Window A -- ss=4, 2026-08-29T05:00 -&gt; 2026-09-07T09:36</strong> (<code>metrics_history_2026-08-29__to__2026-09-07.csv</code>)</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Quantity</th><th>Value</th><th>Tolerance</th></tr></thead>
+<tbody>
+<tr><td>cycles / T</td><td>3390 / 794182 s</td><td>exact</td></tr>
+<tr><td>cadence</td><td>234.34 s</td><td>+/-0.5 s (anchor-definition sensitive)</td></tr>
+<tr><td>safeguard mode / share</td><td>304.1 s / 56 %</td><td>+/-1 s / +/-2 pp</td></tr>
+<tr><td>TX total / mean</td><td>335.6 s / 99.01 ms</td><td>+/-0.1 %</td></tr>
+<tr><td>RX total / mean</td><td>1234.8 s / 364.25 ms</td><td>+/-0.1 %</td></tr>
+<tr><td>CPU total / mean</td><td>1689.1 s / 498.26 ms</td><td>+/-0.1 %</td></tr>
+<tr><td>negative-residual cycles</td><td>0</td><td>exact</td></tr>
+<tr><td>LP period (heater)</td><td>20.3442 s</td><td>+/-0.033 %</td></tr>
+<tr><td>LP period (safeguard p90)</td><td>20.3559 s</td><td>+/-0.1 %</td></tr>
+<tr><td><code>--lp-poll-interval</code></td><td>20.0002 s</td><td>+/-0.01 s</td></tr>
+<tr><td>heater busy-wait</td><td>+96 s</td><td>+/-3 s</td></tr>
+<tr><td>outliers &gt; 5 s</td><td>15 cycles / 297.8 s</td><td>exact / +/-1 s</td></tr>
+<tr><td>Arrhenius multiplier</td><td>0.9195</td><td>+/-0.001</td></tr>
+<tr><td><strong>measured current</strong></td><td><strong>600.0 uA</strong></td><td><strong>+/-77 uA (bootstrap)</strong></td></tr>
+</tbody></table></div>
+<p><strong>Window B -- ss=16, 2026-08-20T20:00 -&gt; 2026-08-29T04:13</strong> (<code>metrics_history_2026-08-21__to__2026-08-29.csv</code>)</p>
+<p>Note this window is <strong>not outage-free</strong>: it contains the 2 h 11 m outage of §1.4. That is
+deliberate -- it is what makes it a useful fixture, because it exercises the outlier path and the
+blackout path that window A does not. It is also why its three outlier cycles carry 91.4 s.</p>
+<div class="table-wrap"><table>
+<thead><tr><th>Quantity</th><th>Value</th><th>Tolerance</th></tr></thead>
+<tbody>
+<tr><td>cycles / T</td><td>3015 / 720791 s</td><td>exact</td></tr>
+<tr><td>cadence</td><td>239.15 s</td><td>+/-0.5 s</td></tr>
+<tr><td>safeguard mode / share</td><td>325.5 s / 54 %</td><td>+/-1 s / +/-2 pp</td></tr>
+<tr><td>TX total / mean</td><td>297.1 s / 98.57 ms</td><td>+/-0.1 %</td></tr>
+<tr><td>RX total / mean</td><td>954.7 s / 316.76 ms</td><td>+/-0.1 %</td></tr>
+<tr><td>CPU total / mean</td><td>1514.3 s / 502.41 ms</td><td>+/-0.1 %</td></tr>
+<tr><td>negative-residual cycles</td><td>0</td><td>exact</td></tr>
+<tr><td>LP period (heater)</td><td>21.7868 s</td><td>+/-0.051 %</td></tr>
+<tr><td>LP period (safeguard p90)</td><td>21.7928 s</td><td>+/-0.1 %</td></tr>
+<tr><td><code>--lp-poll-interval</code></td><td>20.1108 s</td><td>+/-0.01 s</td></tr>
+<tr><td>heater busy-wait</td><td>+97 s</td><td>+/-3 s</td></tr>
+<tr><td>outliers &gt; 5 s</td><td>3 cycles / 91.4 s</td><td>exact / +/-1 s</td></tr>
+<tr><td>Arrhenius multiplier</td><td>1.0327</td><td>+/-0.001</td></tr>
+<tr><td><strong>measured current</strong></td><td><strong>1253.4 uA</strong></td><td><strong>+/-77 uA (bootstrap)</strong></td></tr>
+</tbody></table></div>
+<p>Two independent cross-checks that the pipeline already passes, worth keeping as assertions
+because they connect this script to prior work:</p>
+<ul>
+<li>Window B's <code>--lp-poll-interval</code> of 20.1108 s reproduces the +110.8 ms anomaly recorded in
+<code>lp_poll_period_s()</code>'s docstring, from a different code path.</li>
+<li>Both Arrhenius multipliers (0.9195, 1.0327) match the "0.920, 1.033" pair already listed in
+<code>arrhenius_multiplier()</code>'s docstring.</li>
+</ul>
+<p>Both windows genuinely pass every §4 guard rail -- <code>boot_count</code> flat at 272, <code>tx_power_active</code>
+flat at 20, <code>sensor_samples</code> flat at 4 and 16. That was verified, not assumed.</p>
+<h3>6.1 How the fixtures are actually run</h3>
+<p>Stdlib <code>unittest</code>, three tiers, no config file and no packaging:</p>
+<pre><code>python3 -m unittest discover -s tools -p "test_*.py" -v</code></pre>
+<p>Discovery puts <code>tools/</code> on <code>sys.path[0]</code>, so <code>import ha_history</code> resolves with no <code>__init__.py</code>.
+That is also the entire CI job, whenever CI arrives -- there is no <code>.github/</code> today.</p>
+<ul>
+<li><strong>Tier 1 -- synthetic, ground truth by construction.</strong> Generate CSVs into a
+<code>TemporaryDirectory()</code> from a seeded <code>random.Random</code>: a planted cadence, a 4320-tick heater
+counter, per-cycle phase values, a de-duplication pass that drops unchanged repeats, HA-restart
+blackout clusters, one outage, and a headerless variant. Assert the extractor recovers the
+planted values exactly. This is the only tier that can prove the fill restores <em>precisely</em> the
+rows the generator dropped, and the only coverage the headerless path (§5.6) gets at all.</li>
+<li><strong>Tier 2 -- distilled real fixtures, committed.</strong> Do <strong>not</strong> commit the 3.8 MB / 3.4 MB raw
+exports. Commit <code>tools/testdata/window_a_ss4.csv.gz</code> and <code>window_b_ss16.csv.gz</code>: the same two
+windows filtered to the 11 entities this pipeline reads, at ~175 KB and ~160 KB gzipped
+(<strong>[corrected 2026-09-09]</strong>: measured, level 9; the draft said 192/170 KB) -- the same order as
+the already-tracked <code>voltage_history.csv</code> (138 KB), so §6 becomes a real gate on every machine
+instead of one that silently skips. They reproduce every §6 value <strong>only once the three constant
+entities are excluded from the anchor pass</strong> (§2.1): an 11-entity union anchors 3395 cycles, not
+3390, so "bit-for-bit" is a property of the anchor rule, not of the fixture. Cost is a two-line <code>gzip.open</code> branch in <code>load_export</code>, which usefully lets the
+user keep their own exports compressed too. A <code>tools/testdata/README</code> records the filter command
+so they are regenerable. The raw CSVs stay untracked as working exports; a third tier reads them
+under <code>skipUnless(os.path.exists(...))</code> for the few values the 11-entity subset cannot carry
+(mode share, <code>cca_failures</code> dedup bias).</li>
+<li><strong>Tier 3 -- byte-identity</strong> for §5.5 commit 1: run the CLI through <code>subprocess.run</code> against the
+tracked <code>voltage_history.csv</code> and compare stdout to a committed 8-line string. Re-blessed once,
+in the §0 commit.</li>
+</ul>
+<p>Tolerances live in one module-level table per window, one field per line, each with its §6
+tolerance and a comment naming its source. A single helper carries both the absolute and relative
+forms and fails with the fixture line that was violated, not just two numbers. Exact-valued
+quantities (<code>n_cycles</code>, negative-residual count, outlier count, guard verdicts) use <code>assertEqual</code>
+-- §6 already marks them exact, and a tolerance there would hide precisely the off-by-one-cycle
+bug that §5.2 exists to prevent. No JSON fixture format: same reasoning as the
+<code>secrets.yaml</code> / <code>device_config.yaml</code> precedent, don't invent a data format for something the
+repo can express in its own language.</p>
+<h2>7. Known-imperfect, flagged rather than hidden</h2>
+<p>The heater busy-wait has moved out of this section into §2.3, where it is now derived.</p>
+<ul>
+<li><strong>LP/HP overlap.</strong> LP-active and HP-awake windows can overlap (the cores run independently), so
+summing both double-counts. Quantified: HP-awake is 3259.5 s of 794182 s = 0.410 % of
+wall-clock, against an LP duty of 1.69 % (<code>0.344 / 20.3442</code>; the draft said ~1.8 %), so the
+overlap is bounded by ~0.007 % of the window.
+Negligible, but real.</li>
+<li><strong><code>LP_ACTIVE_CURRENT_UA</code> is a guess</strong> (9 mA, pinned 2026-09-09) admitting 1.4-14.7 mA.
+Everything the LP term feeds is provisional until it is measured directly -- see its <code>#todo</code> in
+<code>power_model.py</code>. Note §0 shifts the back-solve that produced it by +8 %.</li>
+<li><strong>The ADC feeds both sides.</strong> <code>battery</code> % and <code>voltage</code> come from the same GPIO2 read, so the
+measured current and any voltage-derived correction share a systematic error that no amount of
+fitting separates.</li>
+</ul>
+<h2>8. Open questions for review</h2>
+<p>The draft's three questions are answered; these replace them.</p>
+<p><strong>Answered.</strong> Q1 (emit a command line, or run the model?) -&gt; <strong>both</strong>: reconciliation is the only
+reason the script exists, so print provenance <em>and</em> run it, with the command line included so the
+run is reproducible by hand. Q2 (add <code>model_avg_current_ua_from_duty()</code>?) -&gt; <strong>no, and the
+question was framed too narrowly</strong> -- it assumed the module's signature was fixed. It is not, so
+the answer is to remove cadence as an input rather than add an alternative beside it; §9 is that
+argument in full. Q3 (refuse, or
+warn?) -&gt; <strong>fatal with <code>--force</code></strong>: this project's history is a list of windows invalidated after
+the fact, and a warning printed above 40 lines of output is a warning that gets pasted into a
+memory file as a result. <code>--force</code> keeps the escape hatch and puts the override in the shell
+history next to the number.</p>
+<p><strong>Still open.</strong></p>
+<ol>
+<li><strong>Should the extractor attribute a current to the outlier cycles, or only report their
+duration?</strong> They are 9.1 % of HP-awake time in window A, and what current to assign them is
+exactly the unknown (<code>radio_rx</code> at 74 mA? retry TX at 305 mA?) that makes them interesting.
+Reporting duration only is honest; reporting a uA figure is what makes them comparable to the
+rest of the budget. Currently §4 does the latter with an assumption baked in.</li>
+<li><strong>Does the safeguard-mode share belong in the guard rails?</strong> §1.1 argues two windows with
+different mode shares are not comparable, but 56 % vs 54 % across the two fixtures is a
+coincidence, not a demonstration that it is stable. Refusing on a mode-share mismatch could
+reject every genuinely interesting window; not refusing means the weather quietly enters every
+comparison. A third window would settle it.</li>
+<li><strong>Is the +96 s heater stall a per-run constant, or does it track ambient?</strong> The cooldown loop
+is temperature-triggered (<code>kCooldownEpsilonC</code>, capped at <code>kCooldownMaxMs</code>), so a hot day should
+cool more slowly and stall longer. Two windows nine days apart both give 96-97 s, which either
+means the <code>kRhSettleMs</code> 90 s term dominates or means the two windows had similar weather. If it
+tracks ambient, the term belongs in the model as a function rather than a constant.</li>
+<li><strong>SETTLED: §9.1 landed before the extractor.</strong> The counter-argument won -- emitting
+<code>--lp-poll-interval</code> for even one revision would have baked the measured-to-modelled round trip
+into a second file. §9.2 still landed last, as §9.4 argued. See §12.</li>
+</ol>
+<h2>9. Changes to <code>power_model.py</code> itself</h2>
+<p>The first draft assumed this module's interface was fixed and worked around it. It is not fixed --
+nothing outside this plan imports it, all four call sites are internal, and its docstring already
+records one breaking change ("this used to take bare positional arguments ... old invocations need
+the flags"). Four changes, in priority order.</p>
+<h3>9.0 First: give the model a regression anchor, because it has none</h3>
+<p>Its four documented calibration points are correct but <strong>unlabelled as to TX power</strong>, and the
+file's default moved to 20 dBm on 2026-09-09:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>cadence</th><th>documented in the file</th><th>at the 20 dBm default</th><th>at <code>--tx-power 6</code></th></tr></thead>
+<tbody>
+<tr><td>290 s</td><td>189.4 uA</td><td>236.6 uA</td><td>189.4 uA</td></tr>
+<tr><td>600 s</td><td>109.6 uA</td><td>132.4 uA</td><td>109.6 uA</td></tr>
+<tr><td>900 s</td><td>84.8 uA</td><td>100.0 uA</td><td>84.8 uA</td></tr>
+<tr><td>1800 s</td><td>59.9 uA</td><td>67.5 uA</td><td>59.9 uA</td></tr>
+</tbody></table></div>
+<p>They reproduce exactly at 6 dBm (verified 2026-09-09, all four), so nothing is broken -- but they
+live in a comment about the <em>sleep-current</em> change and never say which TX power they assume, so
+re-running the documented command shows 236.6 and reads as a regression.</p>
+<p><strong>[corrected 2026-09-09] the draft's second claim here was itself wrong.</strong> It said the "+64 uA"
+figure for the 6 -&gt; 20 dBm move should be +47.2 uA. That is the value at the <em>argparse default</em>
+cadence of 290 s with the <em>calibration</em> TX time: <code>(305-153) mA x 0.090 s / 290 s</code> = 47.2 uA. But
+the sentence carrying "+64 uA" is not in the <code>CAUTION</code> block at all -- it is in <code>TX_POWER_DBM</code>'s
+own comment, whose subject is "every calibration point recorded in <code>project_power_estimates</code>",
+i.e. this device's real ~234 s cadence with its measured TX time:
+<code>(305-153) mA x 0.09901 s / 234.34 s</code> = <strong>64.2 uA</strong>. The existing number is right; what is missing
+is its referent. Fix the ambiguity, not the arithmetic.</p>
+<p>Nothing below is safely refactorable until that is fixed, because there is no table that says what
+"unchanged behaviour" means. Pin this first, with TX power named per row -- <strong>all nine rows below
+were re-run against the current <code>power_model.py</code> on 2026-09-09 and reproduce exactly</strong>, as do the
+<code>sensor_samples_extra_ua</code> and <code>lp_poll_period_s</code> invariants beneath the table:</p>
+<div class="table-wrap"><table>
+<thead><tr><th>case</th><th>cadence</th><th>N</th><th><code>lp_poll_interval</code></th><th>dBm</th><th>phases</th><th>mid uA</th><th>range</th><th><code>device_total_ua</code></th></tr></thead>
+<tbody>
+<tr><td>historic calibration</td><td>290.00</td><td>1</td><td>20.0000</td><td>6</td><td>default</td><td>189.4</td><td>180.7-198.2</td><td>186.3</td></tr>
+<tr><td>historic calibration</td><td>600.00</td><td>1</td><td>20.0000</td><td>6</td><td>default</td><td>109.6</td><td>105.4-113.9</td><td>115.0</td></tr>
+<tr><td>historic calibration</td><td>900.00</td><td>1</td><td>20.0000</td><td>6</td><td>default</td><td>84.8</td><td>81.9-87.6</td><td>92.8</td></tr>
+<tr><td>historic calibration</td><td>1800.00</td><td>1</td><td>20.0000</td><td>6</td><td>default</td><td>59.9</td><td>58.5-61.3</td><td>70.6</td></tr>
+<tr><td>current default</td><td>290.00</td><td>1</td><td>20.0000</td><td>20</td><td>default</td><td>236.6</td><td>227.9-245.3</td><td>228.4</td></tr>
+<tr><td>current default</td><td>1800.00</td><td>1</td><td>20.0000</td><td>20</td><td>default</td><td>67.5</td><td>66.1-68.9</td><td>77.4</td></tr>
+<tr><td>window A (ss=4)</td><td>234.34</td><td>4</td><td>20.0002</td><td>20</td><td>A</td><td>494.5</td><td>482.8-506.2</td><td>458.7</td></tr>
+<tr><td>window B (ss=16)</td><td>239.15</td><td>16</td><td>20.1108</td><td>20</td><td>B</td><td>1011.6</td><td>1000.1-1023.2</td><td>920.5</td></tr>
+<tr><td>LP term off</td><td>234.34</td><td>1</td><td>20.0002</td><td>20</td><td>A</td><td>347.8</td><td>336.2-359.5</td><td>327.7</td></tr>
+</tbody></table></div>
+<p>with phases A = <code>(0.09901, 0.36425, 0.49826)</code> and B = <code>(0.09857, 0.31676, 0.50241)</code> -- the
+forward-filled §6 values, not the mean-of-observed ones currently in <code>MEASURED_PHASE_TIMES_S</code>.
+Supporting invariants worth asserting alongside: <code>sensor_samples_extra_ua</code> is 146.66 uA at window
+A's settings, 684.75 uA at window B's, and exactly 0.0 at N=1; and <code>lp_poll_period_s</code> reconstructs
+20.3442 s and 21.7868 s, matching §6's measured periods.</p>
+<p>Two things this table makes visible that prose did not. The LP term is <strong>146.66 uA at ss=4 and
+684.75 uA at ss=16</strong> -- 30 % and 68 % of the modelled rail current, resting entirely on the 9 mA
+guess. And the model-vs-measured residual is 141.3 uA for window A against 332.9 uA for window B,
+so it is not a constant offset -- consistent with what <code>LP_ACTIVE_CURRENT_UA</code>'s <code>#todo</code> already
+says, now with two clean windows behind it.</p>
+<h3>9.1 <code>--lp-poll-interval</code> -&gt; <code>--lp-poll-period</code></h3>
+<p>Highest value, near-zero cost. §2.2's extractor measures the wake-to-wake period (20.3442 s),
+subtracts <code>lp_active_time_s(N)</code> to emit 20.0002 s, and the model adds the same term straight back.
+A <em>measured</em> quantity round-trips through a <em>modelled</em> one.</p>
+<p>For ss=16 that is actively harmful: <code>lp_active_time_s(16)</code> is known wrong by +110.8 ms (§2.2), so
+the subtraction bakes the error into the input and the model re-adds it. It cancels only because
+the extractor performed the exact inverse; any hand invocation, or any future change to
+<code>LP_MEASURE_S</code> / <code>LP_INTER_SAMPLE_S</code>, breaks the cancellation silently.</p>
+<p>Take the measured period directly and derive the interval internally, where <code>duty(1)</code> in
+<code>sensor_samples_extra_ua()</code> is the one place that genuinely needs it. The arithmetic is unchanged;
+the input becomes the thing that was actually measured. This deletes §2.2's closing paragraph and
+the standing warning in <code>lp_poll_period_s()</code>'s docstring.</p>
+<h3>9.2 Make totals primitive; derive cadence</h3>
+<pre><code>model_avg_current_ua(window_s, tx_s, rx_s, cpu_s, ...)     # totals over the window
+sleep_s = window_s - (tx_s + rx_s + cpu_s)</code></pre>
+<p>This <em>is</em> §1's integral. As it stands, §1 argues at length that totals are the honest form and
+then hands the model a per-cycle reconstruction to re-multiply -- the equivalence in §1.6 exists
+only to justify that detour. Making totals primitive retires §1.6 from load-bearing algebra to a
+footnote about the CLI.</p>
+<p>Second benefit: <code>sleep_s = max(cadence_s - awake_s, 0.0)</code> currently clamps. In the totals form,
+awake exceeding the window is not a pessimistic edge case, it is a bug in the extraction, and it
+should raise rather than floor at zero.</p>
+<p>Keep <code>--cadence</code> plus <code>--phase-times</code> as a hand-use front-end that multiplies up to totals, so
+<code>power_model.py --cadence 290</code> still works for a back-of-envelope run.</p>
+<h3>9.3 Delete <code>--measured-phases</code>; split <code>summarize()</code></h3>
+<p><code>--measured-phases</code> is a frozen snapshot of window A, and it is already the wrong statistic: it
+holds <code>(0.09913, 0.36428, 0.49810)</code>, the mean-of-observed that §1.5 rejects, against the
+forward-filled <code>(0.09901, 0.36425, 0.49826)</code>. Once <code>ha_log_metrics.py</code> exists the extractor is the
+source and the snapshot is a third copy to keep in sync (§5.5 currently has to patch it).</p>
+<p>Separately, <code>summarize()</code> computes and prints in one pass -- the same shape §5.4 is untangling in
+<code>battery_power_from_history.py</code>, for the same reason. Split it into a function returning a
+namedtuple plus a printer, so §5.7's <code>--run</code> reconciles <em>numerically</em> rather than by shelling
+text. That makes "self-discharge residual &gt; 0" available as a guard rail instead of something a
+human has to notice in 40 lines of output.</p>
+<h3>9.4 Sequencing</h3>
+<p>§9.0 is a prerequisite for everything else. After that, §9.1 and §9.3 are independent and safe in
+either order. <strong>§9.2 should land after the extractor and its §6 fixtures exist</strong>, not before: it
+touches every arithmetic path in the module, and the fixtures are what make "behaviour-preserving"
+checkable rather than asserted. See §8's fourth open question for the counter-argument.</p>
+<p>Migration is one <code>CAUTION</code> block in the module docstring, in the register the file already uses
+for its 2026-09-09 constant changes -- and this time the block should name the TX power its
+figures assume, which is exactly the omission §9.0 exists to fix.</p>
+<h3>9.5 LANDED: integer-dBm TX table and a basis error bar</h3>
+<p>Implemented 2026-09-09, purely additive -- all nine §9.0 rows reproduce unchanged, and
+<code>tx_current_ma()</code> is untouched, so every recorded figure stays reproducible.</p>
+<p><code>--tx-power</code> and linear interpolation between the four datasheet points already existed. What was
+missing was not a finer step but an error bar, because the interpolation <strong>basis</strong> is worth far
+more than the step size: the same four points read linearly in dBm (what the model does) or
+linearly in mW disagree by up to 25 mA. The sting is where that lands on this device's history --
+<strong>20 dBm is a published anchor carrying no interpolation error at all, while 6 dBm is the exact
+midpoint of the 0-12 dBm gap and carries the maximum, 20.3 mA.</strong> Every figure recorded in
+<code>project_power_estimates</code> before 2026-09-09 was computed at 6 dBm.</p>
+<p>Added: <code>TX_POWER_MIN_DBM</code> / <code>TX_POWER_MAX_DBM</code>, <code>tx_current_mw_basis_ma()</code>,
+<code>tx_current_uncertainty_ma()</code>, <code>tx_current_table()</code>, <code>print_tx_current_table()</code>,
+<code>--list-tx-table</code>, and a <code>summarize()</code> line that names the basis uncertainty whenever the
+requested power is not one of the four anchors. Those functions' docstrings carry the derivation,
+including why neither basis is globally right -- not repeated here.</p>
+<p>For scale: 1 dB is worth 6.2 uA at 20 dBm, 2.4 uA at 0 dBm, 0.8 uA at -15 dBm (window A cadence),
+against §3's +/-77 uA measurement uncertainty. That is why the step size was never the problem.</p>
+<h3>9.6 Not worth changing</h3>
+<p><code>--measured</code> (§0 changes its value, not its meaning), <code>--capacity</code>, <code>--tx-power</code>, and
+<code>--temperature-multiplier</code>. The last is awkward for hand use, since the caller must run
+<code>arrhenius_multiplier()</code> themselves, but the extractor computes it and a <code>--temperature-csv</code>
+alternative would duplicate <code>ha_history.py</code> inside the model.</p>
+<h2>10. Implementation order</h2>
+<p>The work is spread across §0, §5 and §9, each of which sequences itself but not the others. This
+is the single ordered list. Nothing here is new -- it is the other sections' steps, merged and
+put in dependency order.</p>
+<h3>Step 1 -- <code>power_model.py</code> housekeeping (small, unblocks §9)</h3>
+<p>Independent of everything else, and §9.4 puts it first because the module currently has no
+statement of what "unchanged behaviour" means.</p>
+<ol>
+<li>Name the cadence behind <code>TX_POWER_DBM</code>'s "+64 uA" for the 6 -&gt; 20 dBm move. <strong>Do not change
+the number</strong> -- it is correct at the device's real cadence
+(<code>(305-153) mA x 0.09901 s / 234.34 s</code> = 64.2 uA), and only reads as wrong because "at this
+cadence" has no antecedent. (An earlier revision of this plan proposed replacing it with
++47.2 uA, which is the value at the unrelated 290 s argparse default.) While there: the
+sentence is in <code>TX_POWER_DBM</code>'s comment, not in the module docstring's <code>CAUTION</code> block.</li>
+<li>Label the four calibration points in <code>SLEEP_CURRENT_UA</code>'s comment as <strong>6 dBm</strong>. They are
+correct and reproduce exactly at <code>--tx-power 6</code>; they simply do not say so, while the module
+default is 20 dBm -- so re-running them reads as a regression (§9.0).</li>
+<li>Commit §9.0's nine-row regression table into the module, TX power named per row, plus the
+<code>sensor_samples_extra_ua</code> and <code>lp_poll_period_s</code> invariants listed there.</li>
+</ol>
+<p>Already done: §9.5's integer-dBm TX table and basis error bar.</p>
+<h3>Step 2 -- <code>battery_power_from_history.py</code>, two commits (§5.4, §5.5)</h3>
+<ol start="4">
+<li><strong>Pure extraction.</strong> Functions, <code>if __name__ == "__main__"</code> guard, <code>--csv</code> flag, <code>load_series</code>
+moved to <code>ha_history.py</code>, pack constants imported from <code>power_model</code>. Gate: CLI stdout
+byte-identical against the tracked <code>voltage_history.csv</code>. Preserve the five traps in §5.5.</li>
+<li><strong>The §0 unit fix.</strong> One line, plus a <code>CAUTION</code> block naming the old -&gt; new pairs for every
+window quoted in <code>project_power_estimates</code>, plus the three stale spots in <code>power_model.py</code>
+(docstring, <code>--help</code> epilog, <code>MEASURED_PHASE_TIMES_S</code>). Re-bless the expectation in the same
+commit so the number moves next to its reason.</li>
+</ol>
+<p>Steps 1 and 2 are independent; either can go first. Both must precede step 4.</p>
+<h3>Step 3 -- <code>ha_history.py</code> (§5.1, §5.2, §5.6)</h3>
+<ol start="6">
+<li>Parsing, <code>Export</code>/<code>Series</code>/<code>CycleTable</code>, blackout policy, the <strong>two</strong> fill primitives, exact
+short-name keying. No interpolation code, by construction.</li>
+<li>Tier 1 synthetic tests (§6.1) alongside, not after -- they are the only coverage the headerless
+path and the de-duplication reconstruction get.</li>
+</ol>
+<h3>Step 4 -- <code>ha_log_metrics.py</code> (§2, §4, §5.3, §5.7)</h3>
+<ol start="8">
+<li><code>derive()</code> and the guard rails, then <code>report()</code> and the CLI.</li>
+<li>Distil and commit the two <code>.csv.gz</code> fixtures (§6.1 tier 2), then pin §6's two tables.</li>
+</ol>
+<p>At the end of this step the plan's original goal is met: a window can be reconciled against the
+model without hand-extracting anything.</p>
+<h3>Step 5 -- the <code>power_model.py</code> API changes (§9.1, §9.2, §9.3)</h3>
+<ol start="10">
+<li><code>--lp-poll-interval</code> -&gt; <code>--lp-poll-period</code> (§9.1), which then deletes §2.2's workaround
+paragraph and the emit-side subtraction in step 8.</li>
+<li>Delete <code>--measured-phases</code>; split <code>summarize()</code> into compute + print (§9.3), which lets
+step 8's <code>--run</code> reconcile numerically.</li>
+<li>Totals primitive, cadence derived (§9.2). Last, because it touches every arithmetic path and
+step 3's regression table plus §6's fixtures are what make it checkable.</li>
+</ol>
+<p>§8's fourth open question argues step 10 could be pulled forward to before step 8, to avoid baking
+the round-trip into a second file. That is the one ordering decision left open here.</p>
+<h3>What is deliberately not scheduled</h3>
+<p>The three open questions in §8 (outlier current attribution, mode share as a guard rail, whether
+the +96 s heater stall tracks ambient) and the four items in §7. None blocks any step above; all
+need either a third measurement window or a current probe, not code.</p>
+<h2>11. Verification log (2026-09-09)</h2>
+<p>Every statement above was re-derived from the repository rather than carried forward. What was
+checked, and against what:</p>
+<p><strong>Firmware, line by line.</strong> <code>publish_gap_sec_to_skip_cycles</code> at <code>main/main.cpp:127</code> (§1.1);
+<code>expire_after_sec = 2 x safeguardWakeSec</code> at <code>main/main.cpp:346</code> with
+<code>safeguardWakeSec = (maxSkip + 3) x pollSec</code> in <code>main/sensorstask.h:172</code>, giving 680 s from
+<code>device_config.yaml</code>'s <code>max_publish_gap_sec: 300</code> / <code>lp_poll_interval_sec: 20</code> (§2.4);
+<code>readLinkStats()</code> and <code>hp_awake_stats_get_and_reset_us()</code> both inside <code>if (bits &amp; BIT_CONNECTED)</code>
+opened at <code>main/mqtt_sender.cpp:1274</code> (§1.4); the boot-baseline branch and the uint64 -&gt; uint32
+delta truncation at <code>main/net/openthread_link.cpp:258-261</code>, against <code>otRadioTimeStats::mTxTime</code>
+being <code>uint64_t</code> in OpenThread's <code>radio_stats.h</code> -- 71.6 min to wrap, as §4 says;
+<code>kRhSettleMs = 90000</code> at <code>components/lp_sensor_core/lp_core/main.cpp:92</code> with
+<code>kCooldownPollMs = 2000</code>, matching §2.3's "90 s + about three cooldown iterations" decomposition;
+and <code>cycles_since_heater</code>'s increment/reset, which is what proves the §2.2 bias found above.</p>
+<p><strong>Reproduced exactly</strong> (both fixture CSVs, recomputed from raw rows): §6's two tables in full --
+cycle counts, window lengths, cadences, safeguard mode and share, TX/RX/CPU totals and means,
+zero negative residuals, both LP-period estimators and their error bars, both <code>--lp-poll-interval</code>
+values including the +110.8 ms ss=16 anomaly, the heater stall gaps (401/401/401/400/400 and the
+303 s wrong-side value), the outlier counts and durations, both Arrhenius multipliers, and the
+guard-rail constants (<code>boot_count</code> 272, <code>tx_power_active</code> 20, <code>sensor_samples</code> 4 / 16). Also §0 in
+full (564.7 -&gt; 600.0, 1168.6 -&gt; 1253.4, <code>voltage_history.csv</code> 0.437 -&gt; 0.483, and the 604 -&gt; 653
+delta), §1.3's mean/median/max, §1.4's recovery-cycle telemetry, §4's outlier uA, §7's 0.410 %,
+and every one of §9.0's nine rows plus §9.5's 20.3 / 25.4 mA and 6.2 / 2.4 / 0.8 uA figures.</p>
+<p><strong>Independent corroboration of §0.</strong> Fitting HA's <code>battery</code> percentage series directly -- no
+voltage curve, no pack voltage, no energy conversion anywhere in the path -- gives 600.2 uA on
+window A, against §0's charge-corrected 600.0 uA and the script's printed 564.7 uA. The unit bug
+is real and the correction lands on the right number.</p>
+<p><strong>Corrected here.</strong> The anchor-set contradiction (§2.1, propagating to §5.2 and §6.1), the heater
+estimator's uncorrected stall bias and its missing high-RH guard rail (§2.2, §4), the "+64 uA"
+non-error (§9.0, step 1), the outage duration (§1.4), the 125/126 and 429/428 off-by-ones (§1.5),
+two mixed coverage/mean definitions (§1.5), the §2.3 keep-rule that did not reproduce its own
+count, the §2.4 blackout and silence lists, §3's unlabelled confidence level, and the smaller
+figures in §5.4, §5.6, §6.1 and §7.</p>
+<p><strong>Not reproduced, flagged rather than fixed.</strong> §3's +/-0.077 mA: the point estimate reproduces,
+the interval does not (1 sigma 26-29 uA, 95 % half-width ~56 uA under a 24 h residual block
+bootstrap over 2000 replications). The recipe needs pinning before the number is quoted again.</p>
+<h2>12. What landed (2026-09-09)</h2>
+<p>Implemented in full, in the dependency order of §10 with §9.1 pulled forward. Every §6 value in
+both tables above is reproduced by <code>tools/ha_log_metrics.py</code> and pinned as a test.</p>
+<p>    python3 -m unittest discover -s tools -p "test_*.py"      # 32 tests
+    python3 tools/power_model.py --check-regression
+    python3 tools/ha_log_metrics.py --csv &lt;export&gt;.csv --run</p>
+<h3>The four decisions that were open</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>Question</th><th>Decision</th><th>Where it shows</th></tr></thead>
+<tbody>
+<tr><td>Scope</td><td>all of §10</td><td>steps 1-12 all landed</td></tr>
+<tr><td>§2.2's heater-stall bias</td><td><strong>report both</strong> figures, error bar spans them</td><td><code>LpPeriod.raw_s</code> / <code>.corrected_s</code>, <code>--lp-period-basis</code></td></tr>
+<tr><td>§3's unreproducible +/-0.077 mA</td><td><strong>re-derive</strong> with the recipe pinned in code</td><td><code>ha_history.slope_block_bootstrap</code>, seed included</td></tr>
+<tr><td>§8 Q4 ordering</td><td><strong>§9.1 first</strong></td><td><code>--lp-poll-period</code> landed before the extractor</td></tr>
+</tbody></table></div>
+<p>The bootstrap now prints what it computes: <strong>600 uA +/-56 uA</strong> on window A and
+<strong>1253 uA +/-68 uA</strong> on window B, both 95 % intervals from a 24 h residual block bootstrap over
+2000 replications with the seed fixed. <code>BOOTSTRAP_UA = 77.0</code> was retired rather than carried.</p>
+<h3>Files</h3>
+<div class="table-wrap"><table>
+<thead><tr><th>File</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td><code>tools/power_model.py</code></td><td>REGRESSION_TABLE + <code>--check-regression</code>; <code>--lp-poll-interval</code> -&gt; <code>--lp-poll-period</code>; <code>summarize()</code> split into <code>power_budget()</code> + <code>print_budget()</code>; <code>--measured-phases</code> deleted; window totals now the primitive with <code>cadence_current_ua()</code> the front end</td></tr>
+<tr><td><code>tools/battery_power_from_history.py</code></td><td>split into functions with a <code>main</code> guard and <code>--csv</code>; §0 unit fix applied</td></tr>
+<tr><td><code>tools/ha_history.py</code></td><td>new; the shared loader, two fill primitives, blackout policy, bootstrap</td></tr>
+<tr><td><code>tools/ha_log_metrics.py</code></td><td>new; the extractor, guard rails, report, CLI</td></tr>
+<tr><td><code>tools/test_ha_history.py</code></td><td>new; 20 tier-1 synthetic tests</td></tr>
+<tr><td><code>tools/test_ha_log_metrics.py</code></td><td>new; 12 tier-2/3 tests pinning §6</td></tr>
+<tr><td><code>tools/testdata/*.csv.gz</code> + <code>README</code></td><td>new; 175 KB / 160 KB distilled fixtures</td></tr>
+</tbody></table></div>
+<h3>Three things the implementation changed about this design</h3>
+<ol>
+<li><strong>Boundary rows are reported, not filtered</strong> -- see §2.1. Filtering them would have broken §6.</li>
+<li><strong>Edge-anchored blackouts are a warning, not a fatal rail.</strong> §4 says an <code>unavailable</code> run
+longer than the dwell cap invalidates a window. Window B fails that rule outright: HA does not
+know <code>heater_run_count</code> for the first 26 hours of the export, because the entity only changes
+once a day, so it reads <code>unavailable</code> from the export's first instant. That is HA's ignorance
+at a boundary, not a device event. <code>Blackout.edge</code> marks a run that begins at the first row or
+never recovers before the last; only INTERIOR runs are fatal. Without this §6's "both windows
+genuinely pass every guard rail" is false.</li>
+<li><strong><code>series_for()</code> resolves any name on a single-series export.</strong> The plan scoped this to
+headerless exports, but the repo's own <code>voltage_history.csv</code> HAS an <code>entity_id</code> column with
+exactly one entity -- and a lone id yields no meaningful device prefix, so its series is keyed
+<code>esp32_ot_mqtt_outdoor_voltage</code>. Any export with one series cannot be ambiguous, so any
+requested name resolves to it.</li>
+</ol>
+<h3>Still open</h3>
+<p>The three questions in §8 (outlier current attribution -- the extractor prints a uA figure and
+labels it an assumption; mode share as a guard rail; whether the +96 s heater stall tracks
+ambient) and the four items in §7. All need a third measurement window or a current probe.</p>
+<p>One new item: the <strong>high-RH heater guard rail has no real-data coverage</strong>. <code>kHighRhThreshold</code> is
+90 %RH and neither fixture window exceeds 80.3 %; the rail exists on the strength of the firmware
+alone, and an outdoor sensor will eventually exercise it.</p>
+</main>
+</body>
+</html>

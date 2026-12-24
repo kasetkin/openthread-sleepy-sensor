@@ -1,0 +1,184 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MQTT Persistent Session</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tickets.css">
+</head>
+<body class="legacy">
+<div class="page">
+
+<header>
+  <div class="eyebrow">Ticket FW-5 · openthread-sleepy-sensor firmware</div>
+  <h1>Use a persistent MQTT session so normal wakes stop re-subscribing</h1>
+  <p class="lede">Every wake connects with a clean MQTT session, so it has to subscribe again, and the broker answers by re-sending every retained config value and the OTA manifest. That round trip is most of what a publish downloads. It is also the only reason Nagle stalls the publish window. If the broker keeps the session between wakes, a normal wake is just CONNECT, PUBLISH, PUBACK and DISCONNECT.</p>
+  <div class="fields">
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Closed</span> <span class="tag">2026-09-30; 2b5dea2, 8513d70, 1ccd7b6</span></span></div>
+  </div>
+  <div class="facts">
+    <span class="chip done">CLOSED · 2026-09-30 · every bar passed: UART, router log, HA, functional tests</span>
+    <span class="chip">Broker check passed 2026-09-29 · add-on 7.1.1 (Mosquitto 2.1.2)</span>
+    <span class="chip">Created 2026-09-28 · updated 2026-09-29</span>
+    <span class="chip">Priority: medium (power)</span>
+    <span class="chip">Replaces: <a href="fw-0003_ticket_mqtt_nagle.html">fw-0003_ticket_mqtt_nagle.html</a> (closed)</span>
+    <span class="chip">Implements option A of <a href="fw-0004_ticket_retained_config_downlink.html">fw-0004_ticket_retained_config_downlink.html</a></span>
+    <span class="chip">Plan: <a href="fw-0005_plan_mqtt_persistent_session.html">fw-0005_plan_mqtt_persistent_session.html</a></span>
+  </div>
+  <nav class="toc" aria-label="Contents">
+    <a href="#what">1 · What to change</a>
+    <a href="#notconn">2 · Session, not connection</a>
+    <a href="#evidence">3 · Evidence</a>
+    <a href="#cost">4 · Cost and expected gain</a>
+    <a href="#design">5 · Design</a>
+    <a href="#risks">6 · Risks and open questions</a>
+    <a href="#done">7 · Done when</a>
+    <a href="#refs">8 · References</a>
+  </nav>
+</header>
+
+<section id="what">
+  <h2><span class="n">1</span>What to change</h2>
+  <p>The persistent client connects with clean session on and subscribes to three topics on every wake, at QoS 0 (<code>mqtt_sender.cpp:1357–1361</code>): <code>&lt;id&gt;/ota/manifest</code>, <code>&lt;id&gt;/ota/install</code> and <code>&lt;id&gt;/cfg/#</code>. Mosquitto re-sends the retained messages on every subscribe, even when nothing has changed.</p>
+  <ul>
+    <li><strong>Connect with clean session off</strong> under a fixed client id: <code>ESP32_xxxxxx</code>, the same id as today (§5). The broker then keeps the subscriptions between wakes, and queues any QoS-1 message published to them while the device sleeps.</li>
+    <li><strong>Subscribe only while the session isn't known to hold the subscriptions:</strong> on the first connect after boot, after a CONNACK with <code>session_present = 0</code>, and after a subscribe cycle that didn't complete. Subscribe at QoS 1. Mosquitto sends each message at the lower of its publish QoS and the subscription's QoS, and queues only QoS ≥ 1, so today's QoS-0 subscriptions would never get anything queued.</li>
+    <li><strong>Publish HA's command topics at QoS 1.</strong> Mosquitto doesn't queue QoS-0 messages for an offline client, so a change made in HA while the device sleeps would otherwise be lost.</li>
+  </ul>
+  <p>On a normal wake the device then sends only the state PUBLISH, and receives only its PUBACK plus whatever really changed in HA.</p>
+</section>
+
+<section id="notconn">
+  <h2><span class="n">2</span>Session, not connection</h2>
+  <div class="note"><strong>The TCP connection still opens and closes on every wake, exactly as today.</strong> The close burst still ends with no TCP connection left in lwIP, so lwIP's 250 ms timer stops between cycles. The session is only the broker's record for this client id: the subscriptions, plus any QoS-1 messages published while the device was away. Mosquitto keeps that record in memory and saves it to disk. Nothing is sent towards the device between wakes, because there is no connection to send on.</div>
+  <p>Keeping the TCP connection open between cycles was option F in <a href="fw-0002_plan_mqtt_close_tail.html"><code>fw-0002_plan_mqtt_close_tail.html</code></a> §5. It was rejected because lwIP's timer wakes the chip 4 times a second while any TCP connection exists, about 1200 extra wakes per 300 s cycle. This ticket doesn't touch that decision. In the code, the "persistent client" is only the esp-mqtt handle that is created once and reused. It already connects and disconnects every cycle, and it keeps doing so.</p>
+</section>
+
+<section id="evidence">
+  <h2><span class="n">3</span>Evidence</h2>
+  <p>This is from <code>logs/2026-09-27__mqtt_tail_close__*</code>: firmware 30459c4, 21.9 h, 304 publishes, 142 of them in the router log. The full analysis is in <a href="fw-0003_plan_mqtt_nagle.html"><code>fw-0003_plan_mqtt_nagle.html</code></a> §2–3.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th></th><th>Typical cycle (60 %)</th><th>Slow cycle (40 %)</th></tr></thead>
+    <tbody>
+      <tr><td>Downlink messages per session, IPv6 bytes</td><td><span class="seq">64 60 64 <b>60</b> 65 <b>60</b> 901 60 60 60</span></td><td><span class="seq">64 60 64 65 65 896 60 60</span></td></tr>
+      <tr><td>Data polls that fetched a frame (median)</td><td>21</td><td>19</td></tr>
+      <tr><td>Of those, caused by the SUBSCRIBEs and the retained set</td><td>13: two bare ACKs, the first SUBACK, and the 901 B reply in 10 fragments</td><td>12: two SUBACKs, and the 896 B reply in 10 fragments</td></tr>
+      <tr><td>Nagle stalls in the window</td><td>device +0.5 s</td><td>device +0.5 s, broker +0.75 s</td></tr>
+      <tr><td>Next message rx / aw / rt, median</td><td>241.5 / 860.9 / 64.6 ms</td><td>219.7 / 835.1 / 62.1 ms</td></tr>
+    </tbody>
+  </table></div>
+  <ul>
+    <li><strong>Each downlink frame costs about 11 ms of receive time.</strong> The router answers a data poll after a median of 11.0 ms (IQR 11–12, n = 1194), because its host has to prepare each indirect frame, and the device's receiver stays on while it waits. At ~11.5 ms per frame, 19–21 frames give the 220–241 ms rx a cycle has today.</li>
+    <li><strong>The large reply is mostly the retained set.</strong> It holds ~849 B of MQTT data: up to 12 cfg values and the manifest, about 70 % of it the 37-character device id repeated in topic names (<a href="fw-0004_ticket_retained_config_downlink.html"><code>fw-0004_ticket_retained_config_downlink.html</code></a> §3). Nearly all of it is unchanged from the previous wake.</li>
+    <li><strong>The Nagle stalls exist only because of the SUBSCRIBEs.</strong> The device's PUBLISH waits behind the first SUBSCRIBE, and the broker's reply waits behind the first SUBACK. When the PUBLISH is the device's first data after CONNACK and the PUBACK is the broker's first reply, Nagle holds nothing (<code>tcp_do_output_nagle()</code>: <code>unacked == NULL</code>).</li>
+  </ul>
+</section>
+
+<section id="cost">
+  <h2><span class="n">4</span>Cost and expected gain</h2>
+  <p>These are estimates from frame arithmetic, not measurements. §7 sets the pass bars well short of them.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Per normal publish</th><th>Today</th><th>Persistent session (estimate)</th></tr></thead>
+    <tbody>
+      <tr><td>Downlink messages</td><td><span class="seq">64 60 64 60 65 60 901 60 60 60</span></td><td class="ok"><span class="seq">64 60 64 [60] 64 60 60</span></td></tr>
+      <tr><td>Data polls that fetched a frame</td><td>19–21</td><td class="ok">~7–9</td></tr>
+      <tr><td>Uplink data frames after CONNACK, before DISCONNECT</td><td>SUBSCRIBE 1, burst ~4, delayed ACK 1</td><td class="ok">PUBLISH ~3</td></tr>
+      <tr><td>Radio RX time (rx)</td><td>219.7–241.5 ms</td><td class="ok">~80–110 ms</td></tr>
+      <tr><td>HP awake time (aw)</td><td>835–861 ms</td><td class="ok">~680–730 ms</td></tr>
+      <tr><td>CONNACK to DISCONNECT</td><td>0.94 s / 1.69 s</td><td class="ok">≈ 0.52 s: one fast poll to fetch the PUBACK</td></tr>
+    </tbody>
+  </table></div>
+  <p>Cycles that still subscribe (the first after boot, or after the broker loses the session) cost the same as today. A cycle with a change waiting in HA gets that message too, and may wait one extra fast poll for its PUBACK (§6).</p>
+</section>
+
+<section id="design">
+  <h2><span class="n">5</span>Design</h2>
+  <p>The steps, code sketches and test order are in <a href="fw-0005_plan_mqtt_persistent_session.html"><code>fw-0005_plan_mqtt_persistent_session.html</code></a> §5. In short:</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Where</th><th>Change</th></tr></thead>
+    <tbody>
+      <tr><td>HA host, no change</td><td>Confirm that the installed add-on matches its template: <code>persistence true</code>, <code>persistence_location /data/</code>, <code>max_queued_messages 8192</code>, and no <code>persistent_client_expiration</code>, <code>queue_qos0_messages</code> or <code>max_inflight_messages</code>. Run <code>docker exec &lt;mosquitto container&gt; grep -nE 'persistence|max_queued|max_inflight|queue_qos0|persistent_client_expiration|autosave|include_dir' /etc/mosquitto/mosquitto.conf</code>, and check that nothing in <code>/share/mosquitto</code> overrides these. Record the add-on version: 7.0.0 and later run Mosquitto 2.1.2, whose session handling the plan checked in source (plan §3). <strong>Done 2026-09-29:</strong> every setting matches the template, nothing overrides it (no <code>include_dir</code>, empty <code>/share/mosquitto</code>), the broker runs from <code>/etc/mosquitto/mosquitto.conf</code>, and <code>/data/mosquitto.db</code> is being written. Add-on 7.1.1 with auto update off.</td></tr>
+      <tr><td><code>mqtt_sender.cpp:224, 250</code></td><td>Commit A. Add <code>"qos":1</code> to <code>UPDATE_DISCOVERY_FMT</code> and <code>CMD_PART_TAIL</code>, so HA publishes number, switch and install commands at QoS 1. <code>tools/ota_push.py</code> and the device's echoes already use QoS 1.</td></tr>
+      <tr><td><code>mqtt_sender.cpp:617</code></td><td>Commit B. <code>build_client_config()</code> gets a client id and a persistent flag. The persistent client uses <code>ESP32_xxxxxx</code> with <code>disable_clean_session = true</code>. That is esp-mqtt's MAC-derived default, now built explicitly so an esp-mqtt update can't change it. The OTA client uses <code>device_id + "-ota"</code> and stays clean, because a clean connect under the persistent id would delete the session. Why not <code>device_id</code>: the CONNECT (116 B IPv6, ~104 B after 6LoWPAN compression) fills one 802.15.4 frame (106 B), and 25 more bytes would split it into two on every wake. That is an estimate from header arithmetic; the router log doesn't show frames. Decided 2026-09-29.</td></tr>
+      <tr><td><code>mqtt_sender.cpp:135, 561</code></td><td>Store <code>event-&gt;session_present</code> from <code>MQTT_EVENT_CONNECTED</code> in <code>MqttCtx</code>, plus whether this connection got a SUBACK with no failure code (<code>MQTT_EVENT_SUBSCRIBED</code>).</td></tr>
+      <tr><td><code>mqtt_sender.cpp:1357–1361</code></td><td>One RAM flag, <code>s_session_subscribed</code>. It is false at boot, cleared by <code>session_present = 0</code>, and set only when this connection's SUBACK was clean and the state PUBLISH was ACKed. While it is false, send one <code>esp_mqtt_client_subscribe_multiple()</code> at QoS 1. Mosquitto creates a session at CONNECT, so <code>session_present = 1</code> alone doesn't prove the subscriptions exist. Log <code>session resumed|new, subscribed|no subscribe</code> at INFO.</td></tr>
+      <tr><td><code>ota_updater.cpp:174</code></td><td>Commit C. An empty manifest clears the staging (<code>s_manifest = {}</code>, INFO <code>manifest: cleared</code>). <code>ota_push.py</code> deletes the manifest with an empty QoS-1 message on <code>--clear</code> and before every re-stage. The session now delivers that message, and today's code logs it as an ERROR and keeps the stale manifest.</td></tr>
+      <tr><td><code>ota_updater.*</code>, <code>runtime_config.*</code>, <code>mqtt_sender.cpp</code></td><td>Comments only. The OTA manifest and install state (<code>ota_updater.cpp:66, 70</code>) already carry over between cycles. Reword the comments that assume every wake re-subscribes: <code>ota_updater.h:26, 72</code>, <code>runtime_config.h:14, 42</code>, <code>runtime_config.cpp:70, 81</code>, <code>mqtt_sender.cpp:576, 644, 916, 1353</code>. The TX-power revert is not changed (§6, item 9).</td></tr>
+    </tbody>
+  </table></div>
+  <p class="muted">No change is needed to the ACK accounting, the outbox drain or the close burst. esp-mqtt empties its outbox on every stop (<code>mqtt_client.c:2186</code>). PUBACKs for inbound QoS-1 messages go straight to the socket and never enter the outbox.</p>
+</section>
+
+<section id="risks">
+  <h2><span class="n">6</span>Risks and open questions</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Item</th><th>What to do or expect</th></tr></thead>
+    <tbody>
+      <tr><td>1 · Does the installed broker match the add-on template?</td><td>Answer before building: the <code>docker exec</code> check in §5. If persistence is off, stop here, because the sessions wouldn't survive a broker restart. <strong>Checked 2026-09-29: yes.</strong> Persistence is on at <code>/data/</code>, with no expiry, no QoS-0 queueing, no overrides, and <code>mosquitto.db</code> being written. Add-on 7.1.1, which runs Mosquitto 2.1.2 (plan §5, step 0).</td></tr>
+      <tr><td>2 · Session loss</td><td>Mosquitto saves its persistence file at shutdown and every 1800 s (the default <code>autosave_interval</code>). A hard power cut of the HA host can lose recent sessions. The device then gets <code>session_present = 0</code> and subscribes again. That is today's behaviour, for one cycle. The broker-restart test in §7 checks this.</td></tr>
+      <tr><td>3 · A rebooted device finds its old session</td><td>Its RAM-only OTA state would be empty, and nothing would re-send the retained values. So the first connect after boot always subscribes. Re-subscribing makes Mosquitto re-send the retained set (MQTT 3.1.1 §3.8.4).</td></tr>
+      <tr><td>4 · A change waiting at wake</td><td>The broker sends CONNACK at once and holds the queued message until the state PUBLISH ACKs the CONNACK. The PUBACK then waits behind it for one more fast poll, +0.5 s. That happens only on cycles where something changed in HA.</td></tr>
+      <tr><td>5 · Retained values arriving at QoS 1</td><td>Values HA publishes after the discovery change are stored at QoS 1. On a subscribe cycle they arrive at QoS 1, and the device PUBACKs each one. Device Nagle packs those PUBACKs into one or two segments.</td></tr>
+      <tr><td>6 · Client id</td><td>The id stays <code>ESP32_xxxxxx</code> (12 characters), so the CONNECT doesn't grow (§5). Older firmware connects clean under the same id, so a rollback deletes the session by itself.</td></tr>
+      <tr><td>7 · A retired device</td><td>Its session is never expired, so it stays on the broker. That is harmless, and it can be removed by connecting once with clean session under that id.</td></tr>
+      <tr><td>8 · Related, not blocking: CONNACK in a separate frame</td><td>Every session has a bare ACK between SYN-ACK and CONNACK (<span class="seq">64 60 64</span>), which costs one frame per cycle. Hypothesis: go-auth's authentication cache (300 s ± 30 s) expires about once a cycle. A tcpdump on the OTBR host would show the CONNACK latency.</td></tr>
+      <tr><td>9 · TX-power revert (accepted, out of scope)</td><td>After a failed trial, the revert relies on every wake's subscribe handing the rejected value back, so the device can echo the known-good value over it (<code>runtime_config.cpp:69–74, 423–437</code>). With a session that happens only on subscribe cycles. HA's <em>TX power</em> number then shows the rejected value until the next boot's discovery; <em>TX power (active)</em> is correct throughout, and there is no revert loop. Decided 2026-09-29: the revert feature will be dropped or rewritten separately.</td></tr>
+      <tr><td>10 · Deliveries cut off by the close</td><td>A QoS-1 message still in flight at DISCONNECT stays in the session and comes again next wake, as a DUP. Every handler is idempotent. It happens mostly on the first publish after boot: ~14 retained values plus 12 forwarded current-value publishes, against Mosquitto's 20 in flight.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="done">
+  <h2><span class="n">7</span>Done when</h2>
+  <p class="note"><strong>Verdict 2026-09-29, 6 h window 11:00–17:01 UTC (plan §6):</strong>
+    <ul>
+      <li><strong>Broker log: pass.</strong> 110/110 <code>c0</code>, 0 SUBSCRIBE; bursts only at the two boots and after the forced loss; the OTA ran as <code>-ota c1</code>.</li>
+      <li><strong>Router log: pass.</strong> Frame-fetching polls 8 (max 9) against 21; 0/70 downlinks ≥ 896 B; no SUBSCRIBE uplink; closes 69/70 per port, the one exception being a broker-duplicated PUBACK.</li>
+      <li><strong>HA: pass.</strong> Gap-wake medians rt / rx / aw 39.0 / 87.8 / 583.9 ms; every one of 107 wakes is under every bar.</li>
+      <li><strong>Functional tests 1–4: pass.</strong></li>
+      <li><strong>UART: pass.</strong> 132 × <code>session resumed, no subscribe</code> and exactly 1 × <code>session resumed, subscribed</code>, on the first publish after power-on, so the broker's session survived the device's power cycle. Sent → close, net of drain, stop and tail: median <strong>0.505 s</strong> (0.929 s before), and 130 of 131 normal cycles are within 0.6 s; the exception is the post-boot discovery wake. Extra cold sleeps per publish: <strong>14.9 ± 0.4</strong> (20.5 before), with the idle rate unchanged at 155.1 per 150 s. No <code>(cap)</code> lines.</li>
+      <li><strong>Night, 9.1 h:</strong> router 0/121 downlinks ≥ 896 B, 8 frame-fetching polls, 121/121 closes; HA gap wakes 39.1 / 89.3 / 601.5 ms; no RCP, NoAck or duplicate events in 8.65 h.</li>
+      <li><strong>Closed 2026-09-30.</strong> Follow-ups are in plan §9. A Wi-Fi router reboot at 04:00 UTC withdrew the OMR prefix for 58 s; that is a separate broker-address question, not part of this ticket.</li>
+    </ul>
+    Closes were checked per connection. <code>tools/otbr_close_tail.py</code> was removed in <code>95c60f0</code>: it dropped <code>1d.</code> stamps, was port-blind and missed coalesced DISCONNECTs. It can be restored from <code>28be926</code>.</p>
+  <p class="note">The UART bars are checked on a capture the user takes after the update and test runs. During the runs the broker log (<code>$SYS/broker/log/#</code>, see plan §6) shows each wake's connect flags and SUBSCRIBEs, and stands in for the UART's <code>session …</code> line.</p>
+  <ul>
+    <li><strong>Broker log:</strong> every <code>ESP32_xxxxxx</code> connect is <code>c0</code>. A burst of three QoS-1 subscribe lines appears only after a boot or a lost session. The OTA runs as <code>&lt;device_id&gt;-ota</code> with <code>c1</code>.</li>
+    <li><strong>UART:</strong> <code>subscribed</code> appears only on a boot's first publish (<code>session new</code> the first time, <code>session resumed</code> after later reboots), after a lost session (<code>session new</code>) and after a failed subscribe cycle. Every other cycle logs <code>session resumed, no subscribe</code>. From <code>sent</code> to <code>close:</code>, minus drain, stop and tail, takes ≤ 0.6 s on normal cycles (median 0.93 s today; 123 of 304 over 1.2 s).</li>
+    <li><strong>Router log:</strong> only subscribe sessions have a downlink of 896 B or more, and on the others at most 11 polls fetch a frame (median 21 today). Normal sessions have no SUBSCRIBE uplink (one ≈216 B packet now, instead of 117 B plus a 354 B burst). Count them with the snippet in the plan's §6. Every close passes, checked per connection (the device's TCP port): FIN and last reply within the close-tail bounds, no retransmissions.</li>
+    <li><strong>HA, medians over at least 6 h:</strong> rx ≤ 150 ms, aw ≤ 790 ms, and rt no higher than today (64.3 ms). On the UART, extra cold sleeps per publish over the idle rate are no higher than today (20.5), and the idle rate stays at ~155 per 150 s. This replaces "sleeps-cold per 150 s in windows with a publish": the status period changed from 150 s to 300 s partway through the 09-27 run, so per-window counts don't compare.</li>
+    <li><strong>Functional:</strong> all four must pass during the capture. The plan's §5 orders them around two OTAs.
+      <ul>
+        <li>A number changed in HA while the device sleeps is applied on the next wake. Its echo reaches HA, and it is not applied again after that.</li>
+        <li>OTA works end to end, run by the new firmware: <code>ota_push.py</code>, then Install in HA. The session starts on the next healthy wake, as <code>&lt;device_id&gt;-ota</code>. After that, <code>ota_push.py --clear</code> gives <code>manifest: cleared</code> on the next wake. Without UART this is checked by its effect: an install flag set afterwards starts nothing (plan §5, step 5).</li>
+        <li>After a Mosquitto add-on restart between cycles, the session is resumed, or re-subscribed with correct values. One clean connect under <code>ESP32_xxxxxx</code> between wakes gives exactly one <code>session new, subscribed</code>.</li>
+        <li>The first cycle after a device reboot subscribes even though the session is present, and receives the retained set.</li>
+      </ul>
+    </li>
+    <li><strong>Then</strong> close <a href="fw-0004_ticket_retained_config_downlink.html"><code>fw-0004_ticket_retained_config_downlink.html</code></a> too. This change meets its Done-when: no large downlink on a normal publish, config changes still applied, OTA still works, and aw and rx lower.</li>
+  </ul>
+</section>
+
+<section id="refs">
+  <h2><span class="n">8</span>References</h2>
+  <div class="refs">
+    <div class="ref"><a href="fw-0005_plan_mqtt_persistent_session.html"><code>docs/tickets_and_plans/fw-0005_plan_mqtt_persistent_session.html</code></a><span>The implementation plan: design changes against this ticket's first version (§2), source checks (§3), steps (§5), verification snippets (§6).</span></div>
+    <div class="ref"><a href="fw-0003_plan_mqtt_nagle.html"><code>docs/tickets_and_plans/fw-0003_plan_mqtt_nagle.html</code></a><span>The frame analysis (§2–3) and follow-ups (§9). Its §6 and §8 are replaced by the plan above.</span></div>
+    <div class="ref"><a href="fw-0003_ticket_mqtt_nagle.html"><code>docs/tickets_and_plans/fw-0003_ticket_mqtt_nagle.html</code></a><span>Closed in favour of this ticket; its resolution explains why Nagle stays on.</span></div>
+    <div class="ref"><a href="fw-0004_ticket_retained_config_downlink.html"><code>docs/tickets_and_plans/fw-0004_ticket_retained_config_downlink.html</code></a><span>The retained re-delivery this removes; option A there is this ticket.</span></div>
+    <div class="ref"><a href="fw-0002_plan_mqtt_close_tail.html"><code>docs/tickets_and_plans/fw-0002_plan_mqtt_close_tail.html</code></a><span>§5 option F: why the TCP connection is not kept open.</span></div>
+    <div class="ref"><code>logs/2026-09-27__mqtt_tail_close__{uart,otbr,HA}</code><span>The "today" numbers in §3–4.</span></div>
+    <div class="ref"><code>main/mqtt_sender.cpp</code><span>Discovery formats (<code>:215–255</code>), <code>MqttCtx</code> (<code>:135</code>), event handler (<code>:561</code>), client config (<code>:617</code>), the subscribes (<code>:1357</code>).</span></div>
+    <div class="ref"><code>main/ota_updater.cpp:66–70, 300–325</code><span>OTA state that already carries over between cycles.</span></div>
+    <div class="ref"><code>managed_components/espressif__mqtt/mqtt_client.c:535, 2050, 2186</code><span>The default client id, <code>session_present</code>, and the outbox cleared on stop.</span></div>
+    <div class="ref"><code>eclipse-mosquitto v2.1.2: src/handle_connect.c, src/handle_subscribe.c, src/retain.c</code><span>Session present and session delete, queued messages after CONNACK, retained re-send on re-subscribe, outgoing QoS.</span></div>
+    <div class="ref"><code>home-assistant/addons: mosquitto/rootfs/usr/share/tempio/mosquitto.gtpl</code><span>The add-on's broker config: persistence, queue limit, go-auth cache.</span></div>
+    <div class="ref"><code>project_mqtt_runtime_config.md, project_mqtt_ota.md</code><span>Memory notes: the retained-config design and echo fix; the OTA flow that must keep working.</span></div>
+  </div>
+</section>
+
+</div>
+</body>
+</html>

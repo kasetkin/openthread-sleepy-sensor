@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Python Tooling Setup</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tickets.css">
+</head>
+<body class="legacy">
+<div class="page">
+
+<header>
+  <div class="eyebrow">Ticket TOOL-2 · openthread-sleepy-sensor dev environment</div>
+  <h1>Add uv and ruff to the dev container, and stop installing Python packages with pip</h1>
+  <p class="lede">The project's Python tools should run through uv and be checked by ruff. Neither is installed today, and the container's post-create script puts the one third-party package the tools need into ESP-IDF's own Python environment with pip. This ticket installs both tools when the container is created, moves that dependency into the script that uses it, and adds a ruff config.</p>
+  <div class="fields">
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">not started</span></span></div>
+  </div>
+  <div class="facts">
+    <span class="chip open">OPEN · not started</span>
+    <span class="chip">Created 2026-09-29</span>
+    <span class="chip">Priority: low (tooling)</span>
+    <span class="chip">Area: .devcontainer/, tools/</span>
+  </div>
+  <nav class="toc" aria-label="Contents">
+    <a href="#what">1 · What to change</a>
+    <a href="#now">2 · Current state</a>
+    <a href="#changes">3 · Changes</a>
+    <a href="#render">4 · Optional: page rendering</a>
+    <a href="#questions">5 · Open questions</a>
+    <a href="#done">6 · Done when</a>
+    <a href="#refs">7 · References</a>
+  </nav>
+</header>
+
+<section id="what">
+  <h2><span class="n">1</span>What to change</h2>
+  <ul>
+    <li><strong>Install uv and ruff when the container is created,</strong> pinned to fixed versions, in <code>.devcontainer/setup.sh</code>.</li>
+    <li><strong>Stop using pip.</strong> Remove the <code>pip install paho-mqtt</code> line. <code>tools/ota_push.py</code> declares that dependency in its own header instead, so uv supplies it in a separate cached environment.</li>
+    <li><strong>Add a ruff config</strong> at the repo root that matches the existing code, and triage what the first <code>ruff check</code> finds.</li>
+    <li><strong>Optional:</strong> the ruff VS Code extension, and a headless browser for checking the HTML docs (§4).</li>
+  </ul>
+  <p>The rule itself: Python environments, installs and runs go through uv (<code>uv venv</code>, <code>uv pip</code>, <code>uv run</code>, <code>uvx</code>), linting and formatting go through ruff, and nothing uses pip.</p>
+</section>
+
+<section id="now">
+  <h2><span class="n">2</span>Current state (checked 2026-09-29)</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Item</th><th>State</th></tr></thead>
+    <tbody>
+      <tr><td>Container</td><td>The stock image <code>espressif/idf:v6.0.2</code> (Ubuntu 24.04, x86_64), with no Dockerfile. <code>postCreateCommand</code> runs <code>.devcontainer/setup.sh</code>. The only feature is <code>common-utils:2</code>.</td></tr>
+      <tr><td>Python on PATH</td><td><code>python3</code> and <code>pip3</code> are ESP-IDF's own virtualenv, <code>/opt/esp/python_env/idf6.0_py3.12_env</code> (Python 3.12.3). <code>VIRTUAL_ENV</code> is not set.</td></tr>
+      <tr><td class="bad">pip use</td><td>The last line of <code>setup.sh</code> is <code>python -m pip install --quiet paho-mqtt</code>, which installs into that IDF environment.</td></tr>
+      <tr><td>uv, uvx, ruff</td><td>Not installed. <code>curl</code> is there; node and java are not.</td></tr>
+      <tr><td>Project config</td><td>No <code>pyproject.toml</code>, ruff config, <code>uv.lock</code> or requirements file. There is no CI workflow in the repo either.</td></tr>
+      <tr><td>Third-party imports in <code>tools/</code></td><td>Only <code>paho.mqtt</code>, in <code>ota_push.py</code>. It uses the version-2 callback API (<code>mqtt.CallbackAPIVersion.VERSION2</code>), and 2.1.0 is installed. The other 7 scripts use only the standard library.</td></tr>
+      <tr><td>Tests</td><td><code>python3 -m unittest discover -s tools -p "test_*.py"</code>: 40 tests, all passing (baseline 2026-09-29).</td></tr>
+      <tr><td>Line lengths in <code>tools/</code></td><td>11 lines over 100 characters, none over 120.</td></tr>
+      <tr><td>PATH in non-interactive shells</td><td><code>setup.sh</code> copies the PATH it sees at creation time into <code>/usr/local/bin/idf-env.sh</code>, which <code>BASH_ENV</code> sources. So any new tool must land in a directory that is already on that PATH.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="changes">
+  <h2><span class="n">3</span>Changes</h2>
+
+  <h3>A · <code>.devcontainer/setup.sh</code>: install uv and ruff, remove pip</h3>
+  <p>Replace the final <code>pip install</code> line and its comment with:</p>
+  <pre># uv + ruff for the project's Python tools: never pip, never the IDF env.
+# Pinned so a rebuild gets the same tools; bump deliberately.
+UV_VERSION=0.12.19
+RUFF_VERSION=0.16.9
+if ! command -v uv &gt;/dev/null 2&gt;&amp;1; then
+  curl -LsSf "https://astral.sh/uv/${UV_VERSION}/install.sh" \
+    | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
+fi
+UV_TOOL_BIN_DIR=/usr/local/bin uv tool install "ruff==${RUFF_VERSION}"</pre>
+  <ul>
+    <li>Both tools end up in <code>/usr/local/bin</code>, which is already on the saved PATH (§2), so interactive and non-interactive shells both find them. <code>UV_NO_MODIFY_PATH</code> stops the installer from editing <code>~/.bashrc</code>.</li>
+    <li>The versions were the latest releases when this ticket was written: uv 0.12.19 (2026-09-25) and ruff 0.16.9 (2026-09-24). Re-check them when implementing.</li>
+  </ul>
+
+  <h3>B · <code>tools/ota_push.py</code>: declare the dependency in the script</h3>
+  <p>Replace the <code>#!/usr/bin/env python3</code> shebang with a uv one, and add inline script metadata (PEP 723):</p>
+  <pre>#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = "&gt;=3.12"
+# dependencies = ["paho-mqtt&gt;=2,&lt;3"]
+# ///</pre>
+  <ul>
+    <li>The file is already executable, so <code>tools/ota_push.py --device …</code> works exactly as <code>README.md:94</code> says. uv resolves paho-mqtt into its own cached environment, and nothing is installed into the IDF environment.</li>
+    <li>The pin <code>&gt;=2,&lt;3</code> matches the version-2 callback API the script uses.</li>
+    <li>The README calls the machine that stages an OTA the "build machine". If that is ever the host rather than the container, the host needs uv too. Add one line about that to the README's OTA section.</li>
+  </ul>
+
+  <h3>C · <code>ruff.toml</code> at the repo root (new file)</h3>
+  <pre>line-length = 100
+target-version = "py312"</pre>
+  <ul>
+    <li>100 matches how <code>tools/</code> is already wrapped. Keep ruff's default rule set to start with.</li>
+    <li>Run <code>ruff check tools/</code> once and report the findings before fixing any of them (§5, question 3).</li>
+    <li>Don't run <code>ruff format</code> over the existing files in this ticket. It would reformat every script, and that is a separate decision.</li>
+  </ul>
+
+  <h3>D · <code>.devcontainer/devcontainer.json</code> (optional)</h3>
+  <p>Add <code>"charliermarsh.ruff"</code> to <code>customizations.vscode.extensions</code>, so ruff also runs in the editor with the same <code>ruff.toml</code>.</p>
+
+  <h3>E · Docs and memory</h3>
+  <ul>
+    <li>Wherever the tests are documented, the command becomes <code>uv run python -m unittest discover -s tools -p "test_*.py"</code>, or stays as it is if question 2 finds that plain <code>python3</code> is fine for standard-library-only tools.</li>
+    <li>The Claude memory note <code>feedback_uv_ruff_not_pip.md</code> says neither tool is installed. Update it once they are.</li>
+  </ul>
+
+  <p class="muted">A and B must ship together. Removing the pip line without B would leave <code>ota_push.py</code> without paho-mqtt in a freshly built container.</p>
+</section>
+
+<section id="render">
+  <h2><span class="n">4</span>Optional: page rendering for the HTML docs</h2>
+  <p>The tickets and plans in <code>docs/</code> are HTML, and so far no one has seen them rendered before they are handed over. A headless browser would let each page be checked at phone width (390 px) and desktop width, in light and dark mode, with console errors and horizontal overflow reported.</p>
+  <ul>
+    <li><strong>Tool:</strong> Playwright with Chromium's <code>chrome-headless-shell</code> build, ~100 MB plus a few apt libraries.</li>
+    <li><strong>Install on first use, not in <code>setup.sh</code>:</strong> <code>uvx --from playwright==&lt;pin&gt; playwright install --with-deps --only-shell chromium</code>. It stays cached until the next rebuild. Putting it in <code>setup.sh</code> would cost that download on every rebuild, for an occasional check.</li>
+    <li><strong>Script:</strong> <code>tools/render_check.py</code>, with <code>playwright==&lt;pin&gt;</code> declared inline as in B, run with <code>uv run tools/render_check.py docs/…html</code>. The pin has to match the one used for the browser install, because each Playwright release expects its own browser build.</li>
+    <li><strong>Rejected alternatives:</strong> Ubuntu 24.04's <code>apt install chromium</code> installs a snap, which doesn't run in the container. <code>wkhtmltoimage</code> uses an old WebKit without CSS grid support. WeasyPrint targets print and runs no JavaScript.</li>
+    <li>The pages load IBM Plex from Google Fonts. Without internet access in the container, screenshots fall back to local fonts, which is still enough for checking layout.</li>
+  </ul>
+</section>
+
+<section id="questions">
+  <h2><span class="n">5</span>Open questions</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Question</th><th>How to answer</th></tr></thead>
+    <tbody>
+      <tr><td>1 · Are the pinned versions still current?</td><td>Check the latest releases of <code>astral-sh/uv</code> and <code>astral-sh/ruff</code> when implementing, and pin those.</td></tr>
+      <tr><td>2 · Which Python does uv pick?</td><td>The IDF virtualenv's <code>python3</code> comes first on PATH. Run <code>uv python find</code> and <code>uv run --script tools/ota_push.py --help</code>. If uv picks the IDF interpreter as the base, decide whether that's acceptable (the script's environment is still separate), or pin one with <code>uv python install 3.12</code> and a <code>.python-version</code> file.</td></tr>
+      <tr><td>3 · What does the first <code>ruff check tools/</code> find?</td><td>Report it, then decide per rule whether to fix it, ignore it in <code>ruff.toml</code>, or ignore it per file.</td></tr>
+      <tr><td>4 · Is <code>ota_push.py</code> ever run on the host?</td><td>If so, the host needs uv (B). If it is only run in the container, nothing else is needed.</td></tr>
+      <tr><td>5 · Is §4 part of this ticket?</td><td>It's independent of A–E. It can ship later, or become its own ticket.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="done">
+  <h2><span class="n">6</span>Done when</h2>
+  <ul>
+    <li>After a container rebuild, <code>uv --version</code> and <code>ruff --version</code> print the pinned versions, in both an interactive terminal and a non-interactive shell (<code>bash -c 'uv --version'</code>).</li>
+    <li>In the rebuilt container, <code>python3 -c "import paho"</code> fails, because <code>setup.sh</code> no longer puts anything into the IDF environment. <code>tools/ota_push.py --help</code> still works, and so does a real staging or <code>--clear</code> run against the broker.</li>
+    <li><code>ruff check tools/</code> runs with the repo's <code>ruff.toml</code>, and its findings are triaged (question 3).</li>
+    <li>The unit tests still pass: 40 of 40, run as §3 E settles.</li>
+    <li>The firmware build is unaffected: <code>python3 $IDF_PATH/tools/idf.py build</code> succeeds.</li>
+    <li>The README and the memory note describe how to run the tools.</li>
+  </ul>
+</section>
+
+<section id="refs">
+  <h2><span class="n">7</span>References</h2>
+  <div class="refs">
+    <div class="ref"><code>.devcontainer/setup.sh</code><span>The post-create script. It sources IDF's <code>export.sh</code>, installs udev, saves PATH to <code>idf-env.sh</code>, and ends with the pip line.</span></div>
+    <div class="ref"><code>.devcontainer/devcontainer.json</code><span>The image, <code>BASH_ENV</code>, the <code>.claude</code> bind mount, and the VS Code extensions.</span></div>
+    <div class="ref"><code>tools/ota_push.py</code><span>The only tool with a third-party dependency (paho-mqtt 2.x).</span></div>
+    <div class="ref"><code>README.md:94, 118</code><span>How <code>ota_push.py</code> is invoked.</span></div>
+    <div class="ref"><code>feedback_uv_ruff_not_pip.md</code><span>Claude memory note with the rule, 2026-09-28.</span></div>
+    <div class="ref"><code>docs.astral.sh/uv/guides/scripts/</code><span>uv's inline script metadata and <code>uv run --script</code>.</span></div>
+    <div class="ref"><code>docs.astral.sh/ruff/configuration/</code><span>The <code>ruff.toml</code> format.</span></div>
+  </div>
+</section>
+
+</div>
+</body>
+</html>

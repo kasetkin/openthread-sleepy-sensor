@@ -30,7 +30,7 @@ it has. Anchoring cycles on such an entity invents cycles that never happened --
 that same window. `boundary_stamps` below reports them; choosing which entities to anchor on is
 the caller's job, and it should choose per-cycle measurements only.
 
-See docs/plan_ha_log_metrics.md for the derivations behind all three.
+See docs/tickets_and_plans/tool-0001_ticket_ha_log_metrics.html for the derivations behind all three.
 """
 import csv
 import gzip

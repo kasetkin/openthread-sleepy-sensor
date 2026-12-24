@@ -1,0 +1,254 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MQTT Close Tail</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tickets.css">
+</head>
+<body class="legacy">
+<div class="page">
+
+<header>
+  <div class="eyebrow">Ticket FW-2 · openthread-sleepy-sensor firmware</div>
+  <h1>The broker's last TCP segment waits for a retransmit</h1>
+  <p class="lede">After every publish the device drops to 70 s polling before the broker has answered the TCP close. The answer sits at the border router until the device's own retransmission 1.5–2.3 s later fetches it, or for the full 70 s.</p>
+  <div class="fields">
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Closed</span> <span class="tag">fixed 2026-09-28; aa1d45a, e310eb5, 30459c4</span></span></div>
+  </div>
+  <div class="facts">
+    <span class="chip done">FIXED · 2026-09-28</span>
+    <span class="chip">Commits aa1d45a, e310eb5, 30459c4</span>
+    <span class="chip">Found 2026-09-27</span>
+    <span class="chip">Priority: low–medium</span>
+    <span class="chip">Present with and without CSL</span>
+  </div>
+  <nav class="toc" aria-label="Contents">
+    <a href="#resolution">1 · Resolution</a>
+    <a href="#what">2 · What happens</a>
+    <a href="#evidence">3 · Evidence</a>
+    <a href="#mechanism">4 · Mechanism</a>
+    <a href="#cost">5 · Cost</a>
+    <a href="#questions">6 · Open questions</a>
+    <a href="#options">7 · Fix options</a>
+    <a href="#done">8 · Done when</a>
+    <a href="#refs">9 · References</a>
+  </nav>
+</header>
+
+<section id="resolution">
+  <h2><span class="n">1</span>Resolution</h2>
+  <p>Fixed on 2026-09-28 by three commits on <code>main</code>. The full analysis is in <a href="fw-0002_plan_mqtt_close_tail.html"><code>docs/tickets_and_plans/fw-0002_plan_mqtt_close_tail.html</code></a>. There were two faults behind the tail, not one:</p>
+  <ul>
+    <li><strong>Every cycle:</strong> the publish window ended before the TCP close did, so the broker's final ACK waited at the router for the device's FIN retransmission. While the closing socket lived, lwIP's 250 ms TCP timer kept waking the chip.</li>
+    <li><strong>Boot/discovery and config-echo cycles:</strong> two QoS-1 retire publishes weren't counted, so the ACK wait ended two PUBACKs early. The close then found an unread PUBACK and lwIP sent RST. On config-echo cycles the unwaited echo PUBACK did the same. The broker's last frames then waited for the 70 s idle poll (question 4).</li>
+  </ul>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Commit</th><th>Change</th></tr></thead>
+    <tbody>
+      <tr><td><code>aa1d45a</code></td><td>The two remaining <code>retire_old_*</code> helpers publish at QoS 0. Healthy cycles wait for esp-mqtt's outbox to empty before closing: event-driven, woken by PUBACK and SUBACK, with a 1 s cap.</td></tr>
+      <tr><td><code>e310eb5</code></td><td>Option A′: <code>NetworkLink::onSessionClosing/Closed</code> switches Thread to 40 ms polls from just before DISCONNECT until lwIP holds no TCP PCB, with a 300 ms cap. Healthy cycles only.</td></tr>
+      <tr><td><code>30459c4</code></td><td>Bounds the failure paths: <code>CONFIG_LWIP_TCP_MSL=1000</code>, <code>CONFIG_LWIP_TCP_FIN_WAIT_TIMEOUT=2000</code>, and <code>SO_LINGER {1, 0}</code> on the MQTT socket, so a close with unacked data aborts at once.</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Verified on hardware</h3>
+  <p>The run in <code>logs/2026-09-27__mqtt_tail_close__*</code> covered 21.9 h and 304 publishes with no device reboot. It is compared with <code>logs/2026-09-27__removed_csl__*</code>. Router figures come from <code>tools/otbr_close_tail.py</code>. The router log holds 142 of the 304 closes, in three agent sessions; each HA restart wiped the add-on's earlier log.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Measure</th><th>Before</th><th>After</th></tr></thead>
+    <tbody>
+      <tr><td>Broker FIN delivered, after DISCONNECT</td><td>+0.48 s</td><td>+0.016 … +0.063 s</td></tr>
+      <tr><td>Broker's last segment delivered</td><td>+2.1 … +2.8 s; boot close +69.9 s</td><td>+0.056 … +0.154 s over 142 closes, including the boot close</td></tr>
+      <tr><td>Device retransmissions / double deliveries / RSTs</td><td>1 / 1 / 1 per close</td><td>0 / 0 / 0</td></tr>
+      <tr><td>Wakes added by each publish (fit over 66 / 342 status windows, residual SD 3)</td><td>24.8</td><td>20.6. Idle rate 157 → 155 per 150 s</td></tr>
+      <tr><td>HA <code>hp_awake_time</code>, median of ~300 s cycles</td><td>907 ms (34 cycles)</td><td>860 ms (224 cycles, −5 %)</td></tr>
+      <tr><td>HA <code>radio_tx_time</code> / <code>radio_rx_time</code>, median of ~300 s cycles</td><td>70.1 / 256 ms</td><td>64.6 / 240 ms</td></tr>
+      <tr><td>Cycles missing in HA</td><td>—</td><td>None: no gap over 400 s in 22 h</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note warn"><strong>Not tested on hardware, by decision (2026-09-28): the failure path from commit 30459c4.</strong> That path is a session that dies mid-flight, such as a router hang during a publish, where the socket would otherwise sit in FIN_WAIT_1 retransmitting with backoff and keep the 4 Hz timer running.
+    <ul>
+      <li>The lwIP behaviour it relies on was checked in the source: linger 0 aborts only when unsent or unacked data remains, and MSL affects only the LAST_ACK and TIME_WAIT lifetimes.</li>
+      <li>The run shows it doesn't disturb healthy closes: all 142 router-visible closes were FINs, and the idle wake rate didn't move.</li>
+      <li>The two HA restarts and the connect timeout during the run all happened with no session open, so they didn't exercise this path either.</li>
+    </ul>
+    If a future outage is followed by a sleep count of hundreds per 150 s, look here first.</div>
+  <h3>Router outages during the run</h3>
+  <ul>
+    <li><strong>HA host reboot (device uptime 7:40) and HA restart (17:29):</strong> the OTBR add-on restarted each time. The child detached between cycles and re-attached after 2.75 min and 97 s. The cycle that was due published 20 s after the re-attach.</li>
+    <li><strong>Connect timeout (8:09):</strong> the router log for that time was lost to a restart. The SYN went unanswered for 3 s, so the cycle was skipped with no session open. The next wake, 20 s later, published and replayed the missed reading from the backlog.</li>
+    <li>Each incident cost 30–42 extra wakes, all inside its own status window. The window after each one fit the normal model, so no TCP state lingered.</li>
+    <li>None of them hit an established session, so the step-3 path stays untested, as decided.</li>
+  </ul>
+  <h3>Left over</h3>
+  <ul>
+    <li>On config-echo cycles the drain takes 215–317 ms. Mosquitto forwards the echo back to the device first and holds the PUBACK until the device's delayed ACK (Nagle). This is tracked in <a href="fw-0003_ticket_mqtt_nagle.html"><code>docs/tickets_and_plans/fw-0003_ticket_mqtt_nagle.html</code></a>.</li>
+    <li>The per-cycle <code>close: drain … stop … tail …</code> UART line is still logged at INFO and can be moved to DEBUG.</li>
+  </ul>
+</section>
+
+<section id="what">
+  <h2><span class="n">2</span>What happens</h2>
+  <p>The device closes the MQTT connection and <strong>immediately</strong> drops from 500 ms to 70 s data polling. The broker's answer to the close reaches the border router a few milliseconds later and is queued for the sleepy child, which won't poll again for up to 70 s. Normally, the device's TCP stack retransmits its own last segment after the retransmission timeout. That transmission wakes the radio and fetches the queued answer, at the cost of one extra wake per publish. Once, the answer waited the full 70 s for the next idle poll.</p>
+  <figure class="diagram" aria-label="Sequence: device sends DISCONNECT and FIN and switches to 70 second polling; broker's reply is queued at the router; 1.5 to 2.3 seconds later the device retransmits its FIN, the MAC ACK carries frame-pending, the device polls and receives the reply twice.">
+    <svg viewBox="0 0 760 300" role="img">
+      <text x="110" y="24" text-anchor="middle" class="strong">Device</text>
+      <text x="380" y="24" text-anchor="middle" class="strong">Border router</text>
+      <text x="650" y="24" text-anchor="middle" class="strong">Broker</text>
+      <line x1="110" y1="34" x2="110" y2="290" style="stroke:var(--line);stroke-width:2"></line>
+      <line x1="380" y1="34" x2="380" y2="290" style="stroke:var(--line);stroke-width:2"></line>
+      <line x1="650" y1="34" x2="650" y2="290" style="stroke:var(--line);stroke-width:2"></line>
+
+      <line x1="110" y1="56" x2="646" y2="64" style="stroke:var(--ink);stroke-width:1.5"></line>
+      <text x="240" y="52">DISCONNECT, then FIN (close)</text>
+
+      <rect x="18" y="74" width="184" height="22" rx="4" style="fill:var(--decide-soft);stroke:var(--decide)"></rect>
+      <text x="110" y="89" text-anchor="middle" style="fill:var(--decide)">poll period → 70 s</text>
+
+      <line x1="650" y1="104" x2="384" y2="112" style="stroke:var(--ink);stroke-width:1.5"></line>
+      <text x="520" y="100" text-anchor="middle">ACK / FIN, ~5 ms later</text>
+      <rect x="310" y="118" width="140" height="22" rx="4" style="fill:var(--surface);stroke:var(--remove);stroke-width:1.5"></rect>
+      <text x="380" y="133" text-anchor="middle" style="fill:var(--remove)">queued for child</text>
+
+      <line x1="96" y1="150" x2="96" y2="196" style="stroke:var(--faint);stroke-width:1.5;stroke-dasharray:4 3"></line>
+      <text x="90" y="178" text-anchor="end">1.5–2.3 s</text>
+
+      <line x1="110" y1="206" x2="376" y2="212" style="stroke:var(--accent);stroke-width:2"></line>
+      <text x="200" y="200" style="fill:var(--accent)">FIN retransmitted (RTO)</text>
+      <line x1="376" y1="222" x2="114" y2="228" style="stroke:var(--faint);stroke-width:1.2"></line>
+      <text x="245" y="240" text-anchor="middle">MAC ACK, frame pending → data poll</text>
+      <line x1="380" y1="252" x2="114" y2="258" style="stroke:var(--ink);stroke-width:1.5"></line>
+      <line x1="380" y1="264" x2="114" y2="270" style="stroke:var(--ink);stroke-width:1.5"></line>
+      <text x="400" y="266">reply delivered twice</text>
+      <line x1="110" y1="282" x2="376" y2="288" style="stroke:var(--ink);stroke-width:1.2"></line>
+      <text x="400" y="290">final ACK / RST</text>
+    </svg>
+    <figcaption>Publishes 2 and 3 on 2026-09-27. After publish 1 the device never retransmitted and the reply waited 69.9 s for the next idle poll.</figcaption>
+  </figure>
+</section>
+
+<section id="evidence">
+  <h2><span class="n">3</span>Evidence</h2>
+  <p class="muted">From <code>logs/2026-09-27__removed_csl__otbr.log</code> (firmware <code>627dbf6</code>, no CSL; times are router uptime). Sizes are IPv6 lengths: <strong>60 B</strong> = 40 B IPv6 + 20 B TCP header, no payload (bare ACK, FIN or RST). <strong>62 B</strong> = 2-byte payload, an MQTT DISCONNECT (<code>E0 00</code>). <strong>64 B</strong> = 4-byte payload, the size of a CONNACK or PUBACK.</p>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>Publish</th><th>Device's last uplink</th><th>Reply queued at router</th><th>Delivered</th><th>Triggered by</th><th>Wait</th></tr></thead>
+      <tbody>
+        <tr><td>1 (boot)</td><td class="mono">10:21:42.125 62 B (DISCONNECT)<br>42.132 60 B</td><td class="mono">42.129 64 B, then 60 B</td><td class="mono">10:22:52.028</td><td>next idle poll</td><td class="mono"><strong>69.9 s</strong></td></tr>
+        <tr><td>2</td><td class="mono">10:26:41.169 60 B<br>41.177 60 B (<code>ea77</code>)</td><td class="mono">41.181 60 B (<code>f2b4</code>)</td><td class="mono">42.737, sent twice</td><td>device retransmits <code>ea77</code> at 42.723 (+1.55 s)</td><td class="mono">1.56 s</td></tr>
+        <tr><td>3</td><td class="mono">10:31:39.432 60 B<br>39.441 60 B (<code>7299</code>)</td><td class="mono">39.445 60 B (<code>8a3e</code>)</td><td class="mono">41.710, sent twice</td><td>device retransmits <code>7299</code> at 41.695 (+2.25 s)</td><td class="mono">2.27 s</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <ul>
+    <li><strong>It happened with CSL too.</strong> In <code>logs/2026-09-26__otbr_fails.log</code> (CSL at 10 s) the reply was queued at 02:54:17.521, the device retransmitted <code>b42c</code> at 19.500 (+1.98 s), and the reply was delivered at 19.518 and 19.534. This predates the CSL removal.</li>
+    <li>The retransmission has the same checksum, so it's an exact copy (same sequence number and flags). The router answers twice: the original reply plus one for the retransmission.</li>
+    <li>After publish 1, the late segment reached a closed socket 70 s later and the device answered with two 60 B segments, probably RSTs.</li>
+  </ul>
+</section>
+
+<section id="mechanism">
+  <h2><span class="n">4</span>Mechanism, from the code</h2>
+  <ol>
+    <li><code>run_publish_cycle()</code> in <code>main/mqtt_sender.cpp</code> finishes with <code>esp_mqtt_client_stop(client)</code>.</li>
+    <li><code>esp_mqtt_client_stop()</code> (<code>managed_components/espressif__mqtt/mqtt_client.c</code>) sends DISCONNECT if connected and stops the client task, which calls <code>esp_transport_close()</code> → <code>close(sockfd)</code>. lwIP then starts the TCP close in the background: FIN, or RST when unread data is left in the socket.</li>
+    <li>Straight after, <code>run_publish_cycle()</code> calls <code>s_link-&gt;onPublishWindowEnd()</code>. For Thread that is <code>set_poll_period(POLL_SLOW_MS)</code> = 70 000 ms (<code>main/net/openthread_link.cpp</code>; the fast period, <code>POLL_FAST_MS</code>, is 500). Only an OTA session can run in between.</li>
+    <li>lwIP retransmits after its retransmission timeout (<code>CONFIG_LWIP_TCP_RTO_TIME=1500</code>), observed at 1.55–2.25 s. The MAC ACK for that frame carries frame-pending, the device fetches the queued segments, and the close completes.</li>
+  </ol>
+  <div class="note warn"><strong>Publish 1 is different (hypothesis, unverified).</strong> Its 64 B segment has a 4-byte payload and arrived <em>after</em> the DISCONNECT, so it looks like a PUBACK for a QoS-1 publish nothing waited for. Two helpers do exactly that: <code>retire_old_max_skip_cycles_discovery()</code> and <code>retire_old_battery_adc_time_discovery()</code> publish at QoS 1 without being counted in the ACK wait, as their comments say. Closing a socket with unread data makes lwIP send RST instead of FIN, which leaves nothing to retransmit. That would explain why only the boot publish, the one that sends those retirements, waited 70 s.</div>
+</section>
+
+<section id="cost">
+  <h2><span class="n">5</span>Cost</h2>
+  <p>Not measured on its own. Per publish: one extra light-sleep exit and entry, a FIN retransmission (CCA + TX), a data poll, 1–2 downlink frames to receive, and a final ACK or RST to transmit. Rough order: <strong>10–30 ms awake per cycle</strong>, against ~1.15 s awake per 300 s cycle without CSL, so about 1–3 %. The router also transmits the reply twice, and in the 70 s case holds a frame for 70 s.</p>
+  <p><strong>Measured after the fix (§1):</strong> about 4 fewer wakes per publish (24.8 → 20.6) and 47 ms less awake time per 300 s cycle. That is more than this estimate, because the closing socket's 250 ms lwIP timer cost more wakes than a single retransmission.</p>
+</section>
+
+<section id="questions">
+  <h2><span class="n">6</span>Open questions: answered</h2>
+  <ol class="steps">
+    <li class="step"><span class="tag keep">answered</span><div><label>Exact TCP flags of every segment</label><p class="muted">Capture on the OTBR host. The same capture answers questions 2 and 4.</p><pre>tcpdump -i wpan0 -nn 'ip6 host fd00:db8:2:1:1111:2222:3333:bb02 and tcp port 1883'</pre><p class="muted">The address is the device's current mesh-local EID from the UART log.</p><p><strong>Answer:</strong> Answered without a capture: the flags follow from the checksums in the router log (plan §2). <code>tools/otbr_close_tail.py</code> now reports each close.</p></div></li>
+    <li class="step"><span class="tag keep">answered</span><div><label>Which side closes first?</label><p class="muted">Does Mosquitto close on DISCONNECT before the device's FIN arrives? That decides whether the device's socket ends in TIME_WAIT.</p><p><strong>Answer:</strong> The broker closes first. Mosquitto closes on DISCONNECT, so the device ends in LAST_ACK, not TIME_WAIT. The boot close was the exception: the device aborted with RST.</p></div></li>
+    <li class="step"><span class="tag keep">answered</span><div><label>Does a closing socket keep lwIP's TCP timer running?</label><ul>
+      <li>The timer ticks every 250 ms (<code>CONFIG_LWIP_TCP_TMR_INTERVAL=250</code>).</li>
+      <li>A PCB in FIN_WAIT_2 can live 20 s (<code>CONFIG_LWIP_TCP_FIN_WAIT_TIMEOUT=20000</code>), and one in TIME_WAIT 2 × MSL = 120 s (<code>CONFIG_LWIP_TCP_MSL=60000</code>).</li>
+      <li>If the timer runs that long it would cost far more than the retransmission: up to ~480 extra wakes per cycle.</li>
+      <li>Indirect evidence says it doesn't. The 09-27 run with CSL at 2 s had ~475 sleeps per 300 s: 150 CSL windows plus ~1.1 wakes/s, about the lwIP 1 s timers alone.</li>
+      <li>Check directly by counting sleeps in the 2 minutes after a publish. The sleep counter in <code>hp_awake_stats</code> was removed with CSL in <code>627dbf6</code>; its old version is in <code>ef15b21</code>.</li>
+    </ul><p><strong>Answer:</strong> Yes. The timer runs while any PCB is active or in TIME_WAIT (<code>timeouts.c</code>), so the 2.0–2.3 s LAST_ACK dwell cost ~8–9 wakes. The sleep counter was never removed: the rtc-fix status line's "N sleeps cold" counts every light sleep.</p></div></li>
+    <li class="step"><span class="tag keep">answered</span><div><label>Publish 1's late PUBACK</label><p class="muted">Which publish is it, and is the close a RST?</p><p><strong>Answer:</strong> It was one of the discovery burst's last two PUBACKs. Two QoS-1 retire publishes weren't counted, so the ACK wait ended early, and the close with that PUBACK unread was an RST.</p></div></li>
+  </ol>
+</section>
+
+<section id="options">
+  <h2><span class="n">7</span>Fix options</h2>
+  <div class="tablewrap">
+    <table>
+      <thead><tr><th>Option</th><th>What</th><th>Cost / risk</th></tr></thead>
+      <tbody>
+        <tr><td><span class="tag keep">A · done as A′</span></td><td>Keep fast polling for a short tail after <code>esp_mqtt_client_stop()</code>, e.g. 500–1000 ms, or until lwIP's PCB has left FIN_WAIT, before <code>onPublishWindowEnd()</code></td><td>1–2 extra polls; the device light-sleeps between them. Smallest change.</td></tr>
+        <tr><td><span class="tag leave">B · rejected</span></td><td>After DISCONNECT, wait for the broker's close (EOF on the socket) before closing</td><td>esp-mqtt has no hook for this; intrusive.</td></tr>
+        <tr><td><span class="tag keep">C · done, failure path only</span></td><td>Abortive close: <code>SO_LINGER {1, 0}</code> → RST, no FIN handshake</td><td>Needs <code>CONFIG_LWIP_SO_LINGER=y</code> (off now) and the transport's socket fd. No MQTT last-will is configured (checked), so a hard close has no HA-visible effect, but the DISCONNECT must be ACKed before the RST.</td></tr>
+        <tr><td><span class="tag keep">D · done</span></td><td>Make every QoS-1 publish counted, or QoS 0</td><td>Fixes only the publish-1 variant.</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="muted">Outcome, with details in plan §5:</p>
+  <ul class="muted">
+    <li><strong>A′:</strong> 40 ms polls from just before DISCONNECT until lwIP has no PCB, instead of a fixed tail.</li>
+    <li><strong>B:</strong> rejected. esp-mqtt already waits for the broker's FIN, and the tail comes after it.</li>
+    <li><strong>C:</strong> lwIP aborts with linger 0 only when data is unacked, so it doesn't change a normal close. It bounds the failure path instead.</li>
+    <li><strong>D:</strong> the retires are now QoS 0, and an outbox drain also covers the config echoes.</li>
+  </ul>
+</section>
+
+<section id="done">
+  <h2><span class="n">8</span>Done when</h2>
+  <ul>
+    <li>Router log: the broker's last segment is delivered within ≤ 0.5 s of being queued, with no device retransmission and no double "Sent" of the same checksum, for several publishes in a row including the boot publish. <span class="tag keep">met</span> Over 142 closes, the last segment arrived within +0.154 s of the DISCONNECT, with no device retransmission or double delivery. That includes the boot publish.</li>
+    <li>HA: <code>hp_awake_time</code> and <code>radio_tx_time</code> per cycle the same or lower than before the change (compare a few hours each). <span class="tag keep">met</span> Medians of ~300 s cycles: 907 → 860 ms and 70.1 → 64.6 ms, over 224 cycles against 34.</li>
+  </ul>
+</section>
+
+<section id="refs">
+  <h2><span class="n">9</span>References</h2>
+  <div class="refs">
+    <div class="ref"><code>logs/2026-09-27__removed_csl__*</code><span>The CSL-free run: router log, UART log and HA export.</span></div>
+    <div class="ref"><a href="fw-0002_plan_mqtt_close_tail.html"><code>docs/tickets_and_plans/fw-0002_plan_mqtt_close_tail.html</code></a><span>Analysis, fix plan, review corrections and the hardware checklist (§8).</span></div>
+    <div class="ref"><code>logs/2026-09-27__mqtt_tail_close__*</code><span>The 21.9 h verification run with the fix, spanning two HA restarts: router log, UART log and HA export.</span></div>
+    <div class="ref"><code>tools/otbr_close_tail.py</code><span>Per-close report from a router log.</span></div>
+    <div class="ref"><code>logs/2026-09-26__otbr_fails.log</code><span>The same tail with CSL at 10 s.</span></div>
+    <div class="ref"><code>main/mqtt_sender.cpp</code><span>End of <code>run_publish_cycle()</code>, and the <code>retire_old_*</code> helpers.</span></div>
+    <div class="ref"><code>main/net/openthread_link.cpp</code><span><code>POLL_FAST_MS</code>, <code>POLL_SLOW_MS</code>, the <code>onPublishWindowEnd</code> lambda.</span></div>
+    <div class="ref"><code>managed_components/espressif__mqtt/mqtt_client.c</code><span><code>esp_mqtt_client_stop()</code>, <code>send_disconnect_msg()</code>.</span></div>
+    <div class="ref"><code>sdkconfig</code><span><code>CONFIG_LWIP_TCP_*</code>, <code>CONFIG_LWIP_SO_LINGER</code>.</span></div>
+    <div class="ref"><code>project_csl_dropped.md</code><span>Memory note: where this was found.</span></div>
+    <div class="ref"><code>project_light_sleep_power_investigation.md</code><span>Memory note: the per-cycle awake budget, and why <code>POLL_FAST_MS</code> matters.</span></div>
+    <div class="ref"><code>project_mqtt_ota.md</code><span>Memory note: why keepalive is off and why OTA runs between stop and window end.</span></div>
+  </div>
+  <p class="muted">Memory notes live in <code>/root/.claude/projects/-workspaces-openthread-sleepy-sensor/memory/</code>.</p>
+</section>
+
+</div>
+
+<script>
+(function () {
+  var KEY = "ticket-mqtt-close-tail";
+  var boxes = Array.prototype.slice.call(document.querySelectorAll(".step > input[type=checkbox]"));
+  var state = {};
+  try { state = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { state = {}; }
+  function render() { boxes.forEach(function (b) { b.closest(".step").classList.toggle("done", b.checked); }); }
+  boxes.forEach(function (b) {
+    b.checked = !!state[b.id];
+    b.addEventListener("change", function () {
+      state[b.id] = b.checked;
+      try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+      render();
+    });
+  });
+  render();
+})();
+</script>
+</body>
+</html>

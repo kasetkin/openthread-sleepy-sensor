@@ -1,0 +1,424 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MIN_SLP Sweep Plan</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tickets.css">
+</head>
+<body class="legacy">
+<div class="page">
+<header>
+  <div class="eyebrow">Plan FW-7 · ESP-IDF PR #19250 follow-up</div>
+  <h1>Plan: sweep the minimum sleep before calibrating after wakeup</h1>
+  <p class="lede">Measure how <code>CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_AFTER_WAKEUP_MIN_SLP_MS</code> affects esp_timer accuracy, so the default can be chosen from data and the Kconfig help can quote real numbers, as promised to esp-wzh on 2026-10-19.</p>
+  <div class="facts">
+    <span class="chip open">RUNNING · campaign 1 (busy 200 ms) started 2026-10-20</span>
+    <span class="chip">Created 2026-10-20</span>
+    <span class="chip">esp-idf fix/rtc-slow-cal-after-wakeup (sub-option committed)</span>
+    <span class="chip">Reproducer: tools/rtc_slow_cal_repro @ c8338b9</span>
+    <span class="chip plan">Resume: §0</span>
+  </div>
+  <nav class="toc" aria-label="Contents">
+    <a href="#status">0 · Status: resume here</a>
+    <a href="#verdict">1 · The proposal, and what to change</a>
+    <a href="#expect">2 · What to expect</a>
+    <a href="#repro">3 · Reproducer changes</a>
+    <a href="#matrix">4 · Runs</a>
+    <a href="#procedure">5 · Procedure</a>
+    <a href="#analysis">6 · Analysis and decision rule</a>
+    <a href="#decide">7 · Decisions</a>
+  </nav>
+</header>
+
+<section id="status">
+  <h2><span class="n">0</span>Status: resume here</h2>
+  <p>This section is the hand-over point. Whoever continues (you, or a new session) starts here, updates the run table after every switch, and doesn't need the conversation that wrote this plan.</p>
+  <div class="note"><strong>CAMPAIGN COMPLETE 2026-10-21 14:24 UTC</strong> (capture stopped 14:30). Final analysis below. Next: the Kconfig decision and the PR comment draft, for which the user decides. Nothing is committed or posted without the user's check.</div>
+  <h3>Final analysis (2026-10-21 14:45 UTC)</h3>
+  <p><strong>Wall ppm, minutes 10–70</strong> (pass 1 heated on purpose, die up to 40–43 °C; pass 2 unheated, die 24.6–27.0 °C):</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Threshold</th><th>0</th><th>10</th><th>50</th><th>100</th><th>200</th><th>500</th><th>1000</th><th>stock</th></tr></thead>
+    <tbody>
+      <tr><td>Pass 1 (heated)</td><td>+418</td><td>+482</td><td>+620</td><td>+561</td><td>+617</td><td>+675</td><td>+727</td><td>+868</td></tr>
+      <tr><td>Pass 1, cold phase ≤ 28 °C (= pass 2 prediction)</td><td>+416</td><td>+471</td><td>+620</td><td>+752 (weak)</td><td>+668</td><td>+680</td><td>+774</td><td>+1018</td></tr>
+      <tr><td>Pass 2 (unheated)</td><td><strong>+462</strong></td><td>–</td><td>+549</td><td>+625</td><td>–</td><td>–</td><td>+740</td><td>+1015</td></tr>
+      <tr><td>Pass 2 − prediction</td><td>+46</td><td></td><td>−71</td><td>−127 (weak)</td><td></td><td></td><td>−34</td><td>−3</td></tr>
+    </tbody>
+  </table></div>
+  <ul>
+    <li><strong>Monotonic in both conditions.</strong> Pass 2 is strictly ordered. Pass 1's only inversion (50 vs 100) goes away in its cold phase and in pass 2, so it was the heating dose. T=0 is the best value in every view: about 55 % below stock unheated (+462 vs +1015) and 52 % below heated (+418 vs +868).</li>
+    <li><strong>Repeatability:</strong> pass 2 against its prediction is within ±71 ppm (RMS ≈ 46 without the weak T=100 point). That fits the earlier ±40 claim, slightly wider.</li>
+    <li><strong>Per-cell reproducibility of the fix builds, all 13 runs</strong> (1–10 s column, ppm): post-wake after 0.1–1 s, 7 runs: mean +462, sd 35. Post-wake after 1–10 s, 11 runs: mean +160, sd 46. Entry after 1–10 ms, 9 runs: mean +1150, sd 42. Entry after 10–100 ms, 6 runs: mean +1345, sd 56. The sd is at or below the per-cell SE (40–80), so the cells are reproducible, heated or not. The threshold does nothing except swap each row between these two populations.</li>
+    <li><strong>Stock does not join the fix builds' entry cells.</strong> Run 9 (pass 2): +1366 / +1424 / +1224 against fix entry +1150 / +1345 / +1174, i.e. +216 / +79 / +50. Run 1 (pass 1, heated): +1217 / +1200 / +1027, i.e. +67 / −145 / −147. The two stock runs differ by +149 / +224 / +197 / +38, while the fix builds don't move between passes. I re-read the code: the entry path is identical with the option on or off (<code>sleep_modes.c</code> 801–813: the same <code>rtc_clk_cal</code> and <code>esp_clk_slowclk_cal_set</code>). <strong>Unexplained; one run per condition, so it could be a run-level offset</strong> (run 9 was the first unheated run, right after heated run 8). It doesn't change any conclusion: even at stock − 200, stock stays the worst.</li>
+    <li><strong>Mechanism, confirmed at constant temperature:</strong> the 200 ms window heats the die locally by about 0.9 °C (+1400 ppm / 1540 ppm/°C), which the 1 °C sensor can't see. The heat decays over 0.1 s to a few seconds. The wake reading after a short sleep is warm (+920), but the entry reading is warmer (+1150…+1400). So MIN_SLP_MS &gt; 0 always swaps a better reading for a worse one.</li>
+    <li><strong>Short sleeps (&lt;100 ms):</strong> within ±tens of µs per sleep in every build. No timing-safety effect of the threshold is visible.</li>
+    <li><strong>Remaining error at T=0:</strong> the two cells "long sleep after a sleep &lt;100 ms" (+918 average, 311 of 653 long sleeps, ≈ 37 % of wall time) carry ~75 % of it. A follow-up, out of scope for #19250: after a sleep under ~100 ms, keep the last post-wake reading taken after a long sleep. Estimated +462 → ~+240 ppm; not measured.</li>
+  </ul>
+  <p><strong>Decision input for the PR:</strong> the data gives no accuracy reason for MIN_SLP_MS &gt; 0. Its only real effect is moving ~70–80 µs of calibration (10 RC cycles, estimated, not measured) out of the wake path for sleeps shorter than T. Options: (a) remove the sub-option (back to fe0ebacdcc behaviour but with no threshold, i.e. <code>rtc_time_diff &gt; 0</code>); (b) keep it with default 0 and rewrite the help text as a wake-latency trade-off that costs accuracy. The user decides.</p>
+  <h3>Where things are</h3>
+  <div class="tablewrap"><table>
+    <tbody>
+      <tr><td><strong>ESP-IDF under test</strong></td><td><code>/workspaces/esp-idf</code>, branch <code>fix/rtc-slow-cal-after-wakeup</code> @ <code>5f666735c6</code> "min sleep time as KConfig sub-option" (committed by you, not pushed). PR <a href="https://github.com/espressif/esp-idf/pull/19250">espressif/esp-idf#19250</a>.</td></tr>
+      <tr><td><strong>Reproducer</strong></td><td><code>tools/rtc_slow_cal_repro/</code> on branch <code>feat/rtc-cal-repro</code> @ <code>5df84ef</code> (not pushed; sweep built from <code>36d5659</code>). The short line format came in <code>d768178</code>, the log-uniform sleeps, 1 kHz tick and <code>sweep.sh</code> in <code>36d5659</code>.</td></tr>
+      <tr><td><strong>Firmwares</strong></td><td>All 8 built on 2026-10-20 with 0 warnings: <code>tools/rtc_slow_cal_repro/build-sweep-{stock,0,10,50,100,200,500,1000}</code>. Each has its own <code>sdkconfig</code> and <code>sweep.defaults</code>. The config of each build was checked in its <code>config/sdkconfig.h</code>: HZ 1000, IDLE 2, busy 200, seed 0x19250, and the threshold.</td></tr>
+      <tr><td><strong>Capture</strong></td><td><code>logs/2026-10-20__min_slp_sweep_busy200__uart.log</code> (stderr in <code>….log.err</code>), started 2026-10-20 10:42 UTC on <code>/dev/ttyUSB0</code> (board booted 10:52 UTC). It runs detached (<code>setsid nohup uv run …</code>), so it survives the session that started it but not a container restart. If it dies, restart it with the same command: it appends to the same file.</td></tr>
+      <tr><td><strong>Ports</strong></td><td>USB-UART adapter for the capture: <code>/dev/ttyUSB0</code> (XIAO D6/GPIO16 TX + GND). USB-Serial-JTAG for flashing: <code>/dev/ttyACM0</code>.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h3>Runs (campaign 1: busy 200 ms, sleeps 1 ms–10 s, seed 0x19250, 70 min each)</h3>
+  <p><strong>Shortened 2026-10-21 (user):</strong> pass 2 (unheated) = run 9 stock, then 100, 0, 50, 1000. 10, 500 and 200 are not repeated, and there is no closing stock run (run 9 is the unheated stock). Originally: two passes, pass 2 the same order in reverse, run 9 (stock) ending pass 1 and starting pass 2. 17 runs × 70 min ≈ <strong>20 h</strong>. Every threshold is measured twice, so its repeatability is measured directly, and a linear drift over the day cancels in the average of the two passes. <strong>Switch 70 min after the previous banner.</strong> Earlier is not OK: the fit uses minutes 10–70 of each run. Later is harmless, because the fit cuts at 70.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>#</th><th>Build</th><th>Booted (UTC)</th><th>Switch at (UTC)</th><th>Result, min 10–70 (ppm; die range from <code>fit</code>)</th><th>Notes</th></tr></thead>
+    <tbody>
+      <tr><td class="num">1</td><td><code>stock</code></td><td>2026-10-20 10:52</td><td>12:02 (switched 12:29, late = fine)</td><td>+867.4 ±0.6 ppm, die 24.9–41.0 °C (mean 35.6)</td><td>The die went 26 → 39–41 °C from ≈ 11:15 to 12:05 and back (normal drift, accepted). The stock error follows it: ≈ +1030 ppm at 26 °C, ≈ +850 ppm at 39 °C (10-min windows). Bench check PASSED on the first 32 lines: banner OK; r = 84, 2333, 4, 41, 4, 14, 4675, 395 (= simulation); k=1, with k=0 only for r=1; requested − slept = 0.4–1.4 ms; host vs device interval ≤ 11.5 ms; no o=. ELF app version "d768178-dirty" = the tree that became 36d5659.</td></tr>
+      <tr><td class="num">2</td><td><code>200</code></td><td>2026-10-20 12:30</td><td>13:40 (switched 14:01)</td><td>+616.6 ±0.4 ppm, die 25.0–40.0 °C (mean 30.8)</td><td>flashed by Claude via /dev/ttyACM0 12:29:32 (board put in download mode by hand, RESET tapped after)</td></tr>
+      <tr><td class="num">3</td><td><code>0</code></td><td>2026-10-20 14:02</td><td>15:12 (switched 15:39)</td><td>+418.2 ±0.6 ppm, die 25.0–40.1 °C (mean 28.3)</td><td></td></tr>
+      <tr><td class="num">4</td><td><code>1000</code></td><td>2026-10-20 15:40</td><td>16:50 (switched 17:16)</td><td>+727.1 ±0.9 ppm, die 24.3–40.2 °C (mean 29.0)</td><td>prediction +716 ±40: matches</td></tr>
+      <tr><td class="num">5</td><td><code>50</code></td><td>2026-10-20 17:18</td><td>18:28 (switched 2026-10-21 02:47, ran overnight)</td><td>+620.3 ±0.3 ppm, die 22.0–27.0 °C (mean 23.5)</td><td>prediction +555 ±40: <strong>missed by +65</strong>. Coldest run so far, the only one without a 38–41 °C phase in minutes 10–70. The offset is uniform across the matrix (post-wake rows +90…+105, entry rows +60…+70 against the earlier runs' same cells); the row structure is as predicted. Looks like a temperature offset (run 1: cold windows ≈ +190 ppm above hot ones). Whole overnight run: 9.3 h, +596.9 ±0.1 ppm, die 21.1–40.0 °C.</td></tr>
+      <tr><td class="num">6</td><td><code>500</code></td><td>2026-10-21 02:48</td><td>03:58 (switched 04:33)</td><td>+674.5 ±0.4 ppm, die 24.0–27.0 °C (mean 25.0)</td><td>prediction +668 ±40: matches. Matrix, long sleeps +1118/+1415/+839/+86 (predicted +1175/+1348/+819/+123). Nearly as cold as run 5 but matched, which <strong>weakens the temperature explanation for run 5</strong>: either the effect starts below ~24 °C, or run 5's first hour was an ordinary fluctuation (hour-to-hour ±35 ppm; its last hour matched). Pass 2 repeats 50.</td></tr>
+      <tr><td class="num">7</td><td><code>10</code></td><td>2026-10-21 05:22 (flashed 04:33:07, RESET at 05:22)</td><td>06:32</td><td>+481.5 ±0.3 ppm, die 25.0–42.0 °C (mean 29.1)</td><td>prediction +486 ±40: matches. Long sleeps +1108 (row 1–10 ms, entry) / +874 / +448 / +118 (post-wake rows; run 3: +833…+936 / +393 / +123).</td></tr>
+      <tr><td class="num">8</td><td><code>100</code></td><td>2026-10-21 06:50</td><td>08:00</td><td>+560.7 ±1.0 ppm, die 25.0–43.0 °C (mean 34.2)</td><td>prediction +581 ±40: matches (−20). At 34 min, mostly hot, it read +484.1; it rose once the chip cooled back to ~26 °C.</td></tr>
+      <tr><td class="num">9</td><td><code>stock</code></td><td>2026-10-21 08:19</td><td>09:29 (switched 09:32)</td><td>+1015.3 ±0.3 ppm, die 24.6–27.0 °C (mean 25.7)</td><td>unheated (pass 2 condition). Pass 2 prediction (pass 1 cold phase) +1018: matches (−3). 10-min windows +942…+1056.</td></tr>
+      <tr><td class="num">10</td><td><code>100</code></td><td>2026-10-21 09:33</td><td>10:43 (switched 10:45)</td><td>+625.3 ±0.4 ppm, die 24.9–27.0 °C (mean 25.9)</td><td>pass 2, unheated. Weak prediction +752 (254 lines): came out 127 lower; monotonic order holds (stock +1015 &gt; 100 +625).</td></tr>
+      <tr><td class="num">11</td><td><code>0</code></td><td>2026-10-21 10:46</td><td>11:56 (switched 11:57)</td><td>+461.8 ±0.3 ppm, die 25.0–27.0 °C (mean 25.9)</td><td>pass 2, unheated. Prediction +416: came out 46 higher; still the best threshold by far (100: +625, stock: +1015). Monotonic order holds.</td></tr>
+      <tr><td class="num">12</td><td><code>50</code></td><td>2026-10-21 11:58</td><td>13:08 (switched 13:13)</td><td>+549.4 ±0.4 ppm, die 25.0–27.0 °C (mean 26.0)</td><td>pass 2, unheated. Prediction +620: came out 71 lower; order holds (0 +462 &lt; 50 +549 &lt; 100 +625 &lt; stock +1015).</td></tr>
+      <tr><td class="num">13</td><td><code>1000</code></td><td>2026-10-21 13:14</td><td>14:24 (capture stopped 14:30)</td><td>+740.2 ±0.3 ppm, die 25.0–27.0 °C (mean 25.9)</td><td>pass 2, unheated; last run of the campaign. Prediction +774: came out 34 lower; order holds (0 +462 &lt; 50 +549 &lt; 100 +625 &lt; 1000 +740 &lt; stock +1015). <strong>Campaign complete.</strong></td></tr>
+    </tbody>
+  </table></div>
+  <div class="note"><strong>Temperature drift is expected and accepted</strong> (decided 2026-10-20). Runs are not repeated because of it. The analysis handles it instead: every line carries the die temperature (<code>d</code>), so the ppm per run is also compared at matched die temperature, by regressing ppm on mean die °C over 10-min windows across all runs of one mode and comparing the modes at a common temperature. The pass 1 / pass 2 pairs average out slow drift. Run 1 showed the scale: stock ≈ +1030 ppm at 26 °C and ≈ +850 ppm at 39 °C.</div>
+  <p class="muted">"Flashed" is the time the new firmware's boot banner appears in the capture. The authoritative record is the capture itself: every boot prints a <code>REPRO … mode=…</code> banner with the host's UTC timestamp. 70 min per run. <code>fit --skip 600 --length 4200</code> (as in <code>sweep.sh status</code>) uses minutes 10–70 of every run, so that all runs cover the same part of the seeded sleep sequence.</p>
+
+  <h3>Switching to the next run</h3>
+  <pre>cd /workspaces/openthread-sleepy-sensor/tools/rtc_slow_cal_repro
+# 1. Put the board in download mode: hold BOOT, tap RESET, release BOOT.
+#    (USB-Serial-JTAG is dead while the app light-sleeps, so esptool can't reset it on its own.)
+./sweep.sh flash &lt;v&gt;     # e.g. 200; uses build-sweep-&lt;v&gt;/flash_args
+# 2. Tap RESET: after the flash the chip always lands in download mode again.
+# 3. Check that the capture shows the new banner (mode=fix-idf-&lt;v&gt; or mode=stock):
+./sweep.sh status ../../logs/2026-10-20__min_slp_sweep_busy200__uart.log
+# 4. Fill in the run table above.</pre>
+  <ul>
+    <li>Leave the capture running across the switches. Never start a second capture on the same port: <code>sweep.sh capture</code> refuses to.</li>
+    <li>If <code>flash</code> fails once or twice, check download mode instead of retrying in a loop.</li>
+    <li><strong>Fallback without <code>sweep.sh</code></strong> (same thing by hand): set <code>IDF_PATH=/workspaces/esp-idf</code>, <code>IDF_TOOLS_PATH=/workspaces/.espressif-master</code> and <code>IDF_PYTHON_ENV_PATH=/workspaces/.espressif-master/python_env/idf6.2_py3.12_env</code>, source <code>$IDF_PATH/export.sh</code>, then in <code>build-sweep-&lt;v&gt;</code> run <code>python -m esptool --chip esp32c6 -p /dev/ttyACM0 -b 460800 --before no-reset --after hard-reset write-flash @flash_args</code>.</li>
+    <li><strong>Rebuild</strong> (only if the reproducer or the ESP-IDF branch changes): <code>./sweep.sh build</code> rebuilds all 8, or <code>./sweep.sh build 50 100</code> only those. The second campaign uses <code>BUSY_MS=50 ./sweep.sh build</code> → <code>build-sweep-&lt;v&gt;-busy50</code>, and <code>BUSY_MS=50 ./sweep.sh flash &lt;v&gt;</code>.</li>
+  </ul>
+
+  <h3>Checks on the first run (bench check)</h3>
+  <ul>
+    <li>The banner reads <code>REPRO idf=v6.1-dev-… mode=stock sleep_ms=1..10000 seed=0x19250 busy_ms=200 report_every=1</code>.</li>
+    <li><code>r</code> is spread over 1–10000 and starts <code>84, 2333, 4, 41, 4, 14, 4675, 395</code> (host simulation of the seed).</li>
+    <li><code>k=1</code> and <code>s ≈ r × 1000</code> for <code>r</code> ≥ about 3 ms. <code>k=0</code> is expected for the shortest requests.</li>
+    <li>No <code>o=</code> field. If one appears, logging overran the 200 ms window and the run is suspect.</li>
+    <li>Line spacing on the host ≈ <code>r</code> + 200 ms, i.e. the lines are not delayed by a sleep (the UART flush works).</li>
+    <li><code>./sweep.sh status</code> shows a sleep share of about 84 % and a sensible stock ppm (earlier: +350 to +780).</li>
+  </ul>
+
+  <h3>After the last run</h3>
+  <ul>
+    <li><code>./sweep.sh stop</code>, then follow §6: run <code>fit --skip 600 --length 4200</code> and <code>bins --skip 600 --length 4200</code>, compute the noise floor from the stock runs and from the pass 1 / pass 2 pairs, apply the decision rule, and write the Kconfig help and the PR comment (§5 step 6).</li>
+    <li>The board then still runs the reproducer. The sensor firmware is NOT on it and needs a full USB reflash to restore.</li>
+  </ul>
+</section>
+
+<section id="verdict">
+  <h2><span class="n">1</span>The proposal, and what to change</h2>
+  <p>The core design works: sleep durations drawn log-uniformly up to 10 s, one firmware build per threshold, 2–3 h per run, thresholds 0, 10, 50, 100, 200, 500 and 1000 ms. Six changes make the runs comparable with each other:</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>#</th><th>Change</th><th>Why</th></tr></thead>
+    <tbody>
+      <tr><td class="num">a</td><td><strong>Tick rate 1 kHz:</strong> <code>CONFIG_FREERTOS_HZ=1000</code> and <code>CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP=2</code> (the Kconfig minimum).</td><td>The reproducer runs at <code>HZ=100</code> with <code>IDLE_TIME_BEFORE_SLEEP=3</code> ticks. It never light-sleeps for less than 30 ms, and delays are rounded to 10 ms. The 0 and 10 ms runs would be identical, and the 50 ms run would barely differ from them.</td></tr>
+      <tr><td class="num">b</td><td><strong>A floor for the distribution:</strong> <code>d = 1 ms × 10<sup>4u</sup></code> with <code>u</code> uniform in [0, 1), i.e. [1 ms, 10 s].</td><td>A log scale has no zero. With a 1 ms floor, each decade (1–10 ms, 10–100 ms, 100 ms–1 s, 1–10 s) gets 25 % of the sleeps. Requests under about 2–3 ms won't enter light sleep at all, which is realistic and harmless.</td></tr>
+      <tr><td class="num">c</td><td><strong>Fixed PRNG seed</strong> (xorshift32, seed printed in the boot banner).</td><td>Every run then gets the identical sequence of sleeps, so the runs differ only in the threshold. With <code>esp_random()</code>, each run would draw its own mix of long and short sleeps.</td></tr>
+      <tr><td class="num">d</td><td><strong>Stock runs at the start and the end</strong> (option off).</td><td>Stock is the threshold-∞ anchor (every sleep calibrated at entry). The two stock runs about 20 h apart show how much the ambient conditions moved the result over the whole campaign. That is the noise floor to compare threshold differences against.</td></tr>
+      <tr><td class="num">e</td><td><strong>Shuffled run order</strong>, not ascending.</td><td>Room temperature drifts over a day. In ascending order, that drift would look like a trend over the threshold.</td></tr>
+      <tr><td class="num">f</td><td><strong>Log the actual sleep:</strong> a PM exit callback adds up the slept µs and the number of sleeps, and the CLK line prints them along with the requested delay and the threshold.</td><td>This confirms that the short requests really light-slept. It also gives the share of sleeps above each threshold, i.e. how many of them were calibrated after wakeup. The threshold is compared with the <em>actual</em> sleep (<code>rtc_time_diff</code>), which is a bit shorter than the requested delay.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Your thresholds are good as they are: 50 must be in the list, since it is the current default, and with sleeps up to 10 s, 1000 ms still calibrates after 25 % of the wakeups. Stock covers the upper end.</p>
+
+  <h3 id="busy">How long the CPU runs before each sleep</h3>
+  <p><strong>A fixed 200 ms active window per wake, measured from the wakeup, for the whole campaign.</strong> All the app's work after a wake happens inside that window, in this order:</p>
+  <ol>
+    <li>the CLK line</li>
+    <li>the die-temperature reading</li>
+    <li>a busy loop until <code>wake + 200 ms</code></li>
+  </ol>
+  <p>The CPU is therefore active for exactly 200 ms in every cycle and every run, whatever the logging costs (§3).</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Why</th><th></th></tr></thead>
+    <tbody>
+      <tr><td><strong>The threshold question is about leftover heat</strong></td><td>After a sleep of length <em>s</em>, the die is still warmer than it would be after a long sleep, by roughly the heat of the last active period × e<sup>−s/τ</sup>. More heat per wake means a longer sleep before the post-wake reading is "cold". So the busy time is the variable that moves the best threshold, and it must be the same in every run of a campaign.</td></tr>
+      <tr><td><strong>Enough signal to tell thresholds apart</strong></td><td>The gap between stock and the fix was 337 ppm at 50 ms busy and 600–800 ppm at 200 ms (earlier runs). The differences between thresholds will be a fraction of that gap, so the larger heat pulse makes them easier to measure against the noise floor.</td></tr>
+      <tr><td><strong>The conservative case</strong></td><td>A threshold that works with a heavy heat pulse is not worse with a light one, where all the errors shrink. Choosing the default from the heavy case is the safe direction.</td></tr>
+      <tr><td><strong>Not unrealistic</strong></td><td>A busy CPU draws much less current than a radio transmitting, so 200 ms of busy loop is roughly comparable in heat to a few tens of ms of TX. Our sensor stays awake for 0.5–0.9 s per publish. A CPU loop also needs no radio, so reviewers can rerun it on any chip.</td></tr>
+      <tr><td><strong>Continuity</strong></td><td>It matches the earlier runs: 1 s / 200 ms gave stock +504 and fix −103 ppm, and 5 s / 200 ms gave stock +774 and fix ≈ 0 ppm.</td></tr>
+    </tbody>
+  </table></div>
+  <ul>
+    <li><strong>Short sleeps stack up:</strong> with a fixed active window, a run of short sleeps heats the die step by step (e.g. five 5 ms sleeps ≈ 1 s of near-continuous activity). That is the situation the threshold exists for, and it is realistic.</li>
+    <li><strong>Not random as well.</strong> With the fixed seed, the runs would still be comparable with each other. But the result would then be "the best threshold for this particular mix of loads", and nobody can tell which load that represents.</li>
+    <li><strong>If you run a second campaign another day, change the load rather than repeating it: 50 ms busy</strong>, with the same thresholds, seed and order. An exact repeat only re-measures repeatability, which the stock bookends already cover. A second load shows whether the best threshold moves with it, which is esp-wzh's point (1): "may not suit all scenarios". 50 ms also has earlier data (stock +349, fix +11 at 1 s sleeps) and still enough signal. 20 ms would look more like a radio burst, but the signal would probably drop to about a third.</li>
+  </ul>
+</section>
+
+<section id="expect">
+  <h2><span class="n">2</span>What to expect</h2>
+  <ul>
+    <li><strong>The two readings bracket the truth.</strong> The entry reading is taken on the hottest die of the cycle, and the post-wake reading on the coldest, at the end of the sleep. The sleep's real average lies in between. The 1 s / 200 ms run already overshot to <strong>−103 ppm</strong>, because the die was still cooling for much of each 1 s sleep. So the curve over the threshold may cross zero, and there is no guarantee that 0 ms comes out best.</li>
+    <li><strong>The overall number is dominated by long sleeps.</strong> With log-uniform requests, the sleep time per decade is proportional to its upper bound: about 90 % of all sleep time falls in the 1–10 s decade, 9 % in 0.1–1 s, and 1 % below that. So the run's ppm mostly answers this question: <em>which reading gives the best result for the long sleep that follows a sleep of random length?</em> The negative errors on short sleeps (esp-wzh's late-wakeup concern) hardly show up in it. In absolute terms they are small as well (−100 ppm × 100 ms = 10 µs).</li>
+    <li><strong>Statistics are not the limit; repeatability is.</strong> The last capture (<code>master-fix-PR-update.log</code>, 5 s / 200 ms, threshold 50) fitted <strong>−0.9 ± 0.4 ppm</strong> over 117 min with 672 lines. A run with a line per wake has about 10× more lines. The real uncertainty is room temperature and run-to-run drift, which is what the stock bookends measure.</li>
+    <li><strong>A split by sleep length works only for long sleeps.</strong> In that capture, the timing noise between consecutive lines is <strong>3.5 ms</strong> (sd). The 23 ms rms residual of the fit is slow wander, not per-line noise. Regressing each interval's error on its sleep time would give about <strong>±18 ppm</strong> for the 1–10 s decade and about ±180 ppm for 0.1–1 s, while a 100 ms sleep at 500 ppm is off by only 50 µs. A per-decade breakdown is a nice extra (a possible <code>fit --by-decade</code>), but the decision uses the overall ppm per run.</li>
+  </ul>
+</section>
+
+<section id="repro">
+  <h2><span class="n">3</span>Reproducer changes (<code>tools/rtc_slow_cal_repro</code>, branch <code>feat/rtc-cal-repro</code>)</h2>
+<pre>// main/Kconfig.projbuild: new, keeping the fixed-period mode for comparison with earlier runs
+config REPRO_SLEEP_LOG_UNIFORM   bool  default y   "Draw each sleep log-uniformly in [MIN, MAX]"
+config REPRO_SLEEP_MIN_MS        int   default 1      range 1 1000
+config REPRO_SLEEP_MAX_MS        int   default 10000  range 10 60000
+config REPRO_SEED                hex   default 0x19250
+// REPRO_WAKE_PERIOD_MS is used only when REPRO_SLEEP_LOG_UNIFORM=n; REPRO_REPORT_EVERY default 1
+
+// sdkconfig.defaults
+CONFIG_FREERTOS_HZ=1000
+CONFIG_FREERTOS_IDLE_TIME_BEFORE_SLEEP=2
+
+// main/rtc_slow_cal_repro.c
+static uint32_t xorshift32(uint32_t *state);           // fixed sequence, same in every run
+static uint32_t next_sleep_ms(uint32_t *state)          // MIN × (MAX/MIN)^u, rounded
+static IRAM_ATTR esp_err_t on_sleep_exit(int64_t slept_us, void *arg)
+                                                        // s_slept_us += slept_us; s_sleeps++
+mode_name(): "stock" or "fix-idf-&lt;MIN_SLP_MS&gt;"      // one mode label per threshold: fit groups by it
+
+app_main: esp_sleep_set_console_uart_handling_mode(ESP_SLEEP_ALWAYS_FLUSH_UART);
+loop:     vTaskDelay(next_sleep_ms())
+          wake = esp_timer_get_time()
+          CLK line (t_us = wake), die temperature    // inside the active window
+          spin until wake + REPRO_BUSY_MS * 1000     // fixed active time, whatever logging cost
+
+// IMPLEMENTED 2026-10-20 (uncommitted): short line via printf, no ESP_LOG prefix; field meanings
+// in the header comment of main/rtc_slow_cal_repro.c; mode only in the banner
+C n=1342 t=6989573048 c=3601859 d=260 r=5000 s=4998123 k=1 [o=1]
+REPRO idf=.. mode=fix-idf-50 wake_ms=.. busy_ms=200 report_every=1      (+ seed=, sleep= with the log-uniform step)</pre>
+  <div class="note warn"><strong>Must fix first: the UART line timing.</strong> In light sleep, ESP-IDF by default <em>suspends</em> the console UART instead of flushing it (<code>sleep_uart.c</code>: <code>ESP_SLEEP_AUTO_FLUSH_SUSPEND_UART</code> → suspend). Whatever is still in the TX FIFO at sleep entry goes out only after the next wake. That is the "each line arrives one sleep late" effect seen in the 5 s capture of 2026-10-15. With a fixed sleep the delay was constant, so the fit's slope didn't change. With random sleeps the delay becomes random, anywhere from 1 ms to 10 s, and the fit breaks. Two fixes, both cheap:
+    <ol>
+      <li><strong>Log at the start of the active window</strong>, so the 200 ms that follows drains the FIFO before the sleep.</li>
+      <li><strong><code>esp_sleep_set_console_uart_handling_mode(ESP_SLEEP_ALWAYS_FLUSH_UART)</code></strong> at boot, as a safety net. It exists in master and in v6.0.2, and costs nothing when the FIFO is already empty.</li>
+    </ol></div>
+  <h3>Logging cost</h3>
+  <ul>
+    <li><strong>The exit callback</strong> does two additions in the sleep path, a few CPU cycles, nothing measurable.</li>
+    <li><strong>The report line</strong> was about 170 characters with the old <code>ESP_LOGW</code> format, about 15 ms on the wire at 115200 baud. The short <code>C</code> format is about 60 characters, about 5 ms. The console writes busy-wait on the 128-byte FIFO, so most of that time is CPU time.</li>
+    <li><strong>The die temperature</strong> takes about 2–3 ms per reading (sensor install, 16 × 50 µs, uninstall). Read it once per wake, at the start, instead of twice (cold and warm). The warm reading was ±1 °C noise anyway (sensor steps of about 1 °C).</li>
+    <li><strong>None of this changes the active time,</strong> because the busy loop runs to a fixed deadline (<code>wake + REPRO_BUSY_MS</code>) and the logging happens inside the window. Logging only has to fit inside the window. At 200 ms or 50 ms it does with a wide margin. At 20 ms it would be tight: then raise the baud rate to 921600 (both the adapter and <code>CONFIG_ESP_CONSOLE_UART_BAUDRATE</code>), which brings a line down to about 2 ms.</li>
+    <li><strong>The firmware prints a warning</strong> (<code>overrun=1</code> in the CLK line) if logging ever runs past the deadline, so such a run can be spotted and discarded.</li>
+  </ul>
+  <ul>
+    <li><strong><code>clock_drift.py</code></strong> needs no changes for the main result: <code>CLK_RE</code> uses <code>search</code>, so the new trailing fields are ignored, and a new mode label or boot banner starts a new segment. A small addition: a <code>stats</code> column per segment showing the share of sleeps above that segment's threshold, computed from <code>slept_us</code>/<code>sleeps</code>.</li>
+    <li><strong>Exit callback:</strong> it runs inside the sleep path, while the task is blocked, so the task never reads the counters while the callback is writing them. Plain <code>volatile</code> variables are enough. <code>CONFIG_PM_LIGHT_SLEEP_CALLBACKS=y</code> is already set.</li>
+    <li><strong><code>die_cold</code>/<code>die_warm</code> become a single <code>die</code> field.</strong> <code>CLK_RE</code> makes both optional, so the regex needs one more optional group, or the line can keep writing <code>die_cold=X die_warm=X</code> for compatibility.</li>
+    <li>Update the README too: it still describes the removed <code>fix-emul</code> mode switching.</li>
+  </ul>
+</section>
+
+<section id="matrix">
+  <h2><span class="n">4</span>Runs</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Order</th><th>Build</th><th>MIN_SLP_MS</th><th>Sleeps calibrated after wakeup (expected)</th></tr></thead>
+    <tbody>
+      <tr><td class="num">1</td><td><code>build-sweep-stock</code></td><td>— (option off)</td><td>0 %</td></tr>
+      <tr><td class="num">2</td><td><code>build-sweep-200</code></td><td>200</td><td>≈ 42 %</td></tr>
+      <tr><td class="num">3</td><td><code>build-sweep-0</code></td><td>0</td><td>≈ 100 % of the light sleeps</td></tr>
+      <tr><td class="num">4</td><td><code>build-sweep-1000</code></td><td>1000</td><td>≈ 25 %</td></tr>
+      <tr><td class="num">5</td><td><code>build-sweep-50</code></td><td>50 (current default)</td><td>≈ 57 %</td></tr>
+      <tr><td class="num">6</td><td><code>build-sweep-500</code></td><td>500</td><td>≈ 33 %</td></tr>
+      <tr><td class="num">7</td><td><code>build-sweep-10</code></td><td>10</td><td>≈ 75 %</td></tr>
+      <tr><td class="num">8</td><td><code>build-sweep-100</code></td><td>100</td><td>≈ 50 %</td></tr>
+      <tr><td class="num">9</td><td><code>build-sweep-stock</code></td><td>— (option off)</td><td>0 %</td></tr>
+    </tbody>
+  </table></div>
+  <ul>
+    <li><strong>70 min per run</strong> (changed from 2.5 h on 2026-10-20). The fit uses minutes 10–70 (<code>--skip 600 --length 4200</code>): about 2,700 lines and ±0.6 ppm statistically per run. The real limit is repeatability: in 2026-10-15's 30-min windows it was about ±30 ppm for stock and ±8 ppm for the fix.</li>
+    <li><strong>Two passes</strong>, the second in reverse order (§0): 17 runs ≈ <strong>20 h</strong>. Each threshold is measured twice, and drift cancels in the pair average.</li>
+    <li><strong>Second campaign, another day (optional):</strong> the same 9 runs at <strong>50 ms busy</strong> instead of an exact repeat (see <a href="#busy">§1, busy time</a>). It needs 9 more builds (<code>build-sweep50-*</code>, with <code>CONFIG_REPRO_BUSY_MS=50</code> in the defaults).</li>
+    <li><strong>Other follow-ups, after looking at the results:</strong> repeat 2–3 thresholds whose results are close, or run a short-sleep campaign (range 1 ms–1 s) if the late-wakeup side needs numbers of its own.</li>
+  </ul>
+</section>
+
+<section id="procedure">
+  <h2><span class="n">5</span>Procedure</h2>
+  <ol class="steps">
+    <li class="step"><input type="checkbox" id="s1"><div><label for="s1">Reproducer changes (§3)</label><ul><li><span class="tag keep">done 2026-10-20</span> <code>d768178</code> + <code>36d5659</code>. Built against <code>/workspaces/esp-idf</code> with the option off and on, and against stock v6.0.2, all with 0 warnings. The fixed-period mode also builds.</li><li>Bench check: on the first run, see the §0 checklist.</li></ul></div></li>
+    <li class="step"><input type="checkbox" id="s2"><div><label for="s2">Build all 8 firmwares up front</label><p class="muted"><span class="tag keep">done 2026-10-20</span> <code>./sweep.sh build</code> does what the loop below does. One build directory with its own sdkconfig per value, so that nothing is rebuilt between runs and the shared <code>sdkconfig</code> is never touched:</p>
+<pre>export IDF_PATH=/workspaces/esp-idf IDF_TOOLS_PATH=/workspaces/.espressif-master \
+       IDF_PYTHON_ENV_PATH=/workspaces/.espressif-master/python_env/idf6.2_py3.12_env
+. $IDF_PATH/export.sh
+for v in stock 0 10 50 100 200 500 1000; do
+  if [ $v = stock ]; then extra='# CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_AFTER_WAKEUP is not set'
+  else extra="CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_AFTER_WAKEUP=y
+CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_AFTER_WAKEUP_MIN_SLP_MS=$v"; fi
+  mkdir -p build-sweep-$v; printf '%s\n' "$extra" &gt; build-sweep-$v/sweep.defaults
+  idf.py -B build-sweep-$v -D SDKCONFIG=build-sweep-$v/sdkconfig \
+         -D SDKCONFIG_DEFAULTS="sdkconfig.defaults;build-sweep-$v/sweep.defaults" build
+done</pre><p class="muted">Check each <code>build-sweep-*/config/sdkconfig.h</code> for the right value (cheap insurance against an ignored defaults line). The <code>IDF_PYTHON_ENV_PATH</code> override is needed: the container's default points at the v6.0 env, which fails on master with <code>No module named 'esp_pylib'</code>.</p></div></li>
+    <li class="step"><input type="checkbox" id="s3"><div><label for="s3">One continuous capture for the whole campaign</label><pre>./sweep.sh capture ../../logs/2026-10-20__min_slp_sweep_busy200__uart.log    # started 2026-10-20 10:42 UTC</pre><ul><li>It runs through all 9 runs: every reflash prints a new <code>REPRO</code> banner and mode label, and <code>fit</code> splits the log at them.</li><li>The host must stay NTP-synced and must not suspend for about 23 h.</li><li>Keep the board in the same place, out of the sun and away from heat sources.</li></ul></div></li>
+    <li class="step"><input type="checkbox" id="s4"><div><label for="s4">Every 70 min: flash the next build in the §0 order</label><p class="muted">The exact procedure (BOOT+RESET, <code>./sweep.sh flash &lt;v&gt;</code>, RESET) is in §0. Flashing goes over USB-Serial-JTAG, while the capture stays on the UART adapter. Record each switch in the §0 run table.</p></div></li>
+    <li class="step"><input type="checkbox" id="s5"><div><label for="s5">Fit and decide (§6)</label><pre>./clock_drift.py fit ../../logs/2026-10-20__min_slp_sweep_busy200__uart.log --skip 600 --length 4200</pre></div></li>
+    <li class="step"><input type="checkbox" id="s6"><div><label for="s6">Kconfig help text and PR comment</label><ul><li>Put the measured numbers into the help text of <code>..._MIN_SLP_MS</code>: chip, busy time, the sleep range, and ppm at stock and at a few thresholds. Change the default if §6 says so. Commit on <code>fix/rtc-slow-cal-after-wakeup</code>; you push.</li><li>Post the table and the reproducer link on PR #19250 or issue #19248.</li></ul></div></li>
+  </ol>
+</section>
+
+<section id="analysis">
+  <h2><span class="n">6</span>Analysis and decision rule</h2>
+  <ul>
+    <li><strong>Per run:</strong> ppm ± SE, mean die temperature, the warm-up, and the measured share of sleeps above the threshold.</li>
+    <li><strong>Noise floor</strong> <code>N</code> = |stock<sub>start</sub> − stock<sub>end</sub>|, but at least 2 × the largest SE. If <code>N</code> is large (say &gt; 30 ppm), the campaign was disturbed: find out why before drawing conclusions.</li>
+    <li><strong>Plot</strong> ppm over the threshold on a log axis (0 at the far left), with stock as a horizontal line and ±<code>N</code> as a band around the best point.</li>
+    <li><strong>Default:</strong> keep <strong>50</strong> if it is within <code>N</code> of the best |ppm|, which means no churn in the PR. Otherwise, the threshold with the smallest |ppm|. If several thresholds are within <code>N</code>, pick the <em>largest</em>: fewer post-wake readings after short sleeps means less wakeup latency at the same accuracy.</li>
+    <li><strong>If 0 is clearly best,</strong> that supports the "no threshold at all" variant mentioned on the PR. The sub-option still stays, since reviewers asked for it, but with default 0.</li>
+  </ul>
+
+  <h3>Split by calibration source: <code>clock_drift.py bins</code> (built 2026-10-20, <code>29dadfc</code>)</h3>
+  <p><strong>What the threshold decides.</strong> For sleep <em>n</em>, the period comes either from the post-wake reading after sleep <em>n−1</em> (if <em>s<sub>n−1</sub></em> &gt; T; die cooled for <em>s<sub>n−1</sub></em>, before the 200 ms of busy loop) or from a reading at entry (die at its hottest, after the busy loop). Two thresholds differ only in the sleeps whose <em>previous</em> sleep falls between them. 50 vs 100 differ in 7.4 % of the sleeps, 0 vs 1000 in 75 %.</p>
+  <p><strong>No firmware change is needed:</strong> every line already has what this split uses.</p>
+  <ul>
+    <li><code>c</code> in line <em>n</em> is exactly the period used for sleep <em>n</em>. It is set at sleep entry (<code>sleep_modes.c</code> :812). The post-wake reading is only stored, and in this app nothing else calls <code>esp_clk_slowclk_cal_set()</code>.</li>
+    <li>The previous sleep is <code>s</code> of line <em>n−1</em>, and the threshold is in the banner. So the source of each sleep's period follows from <code>s<sub>n−1</sub></code> &gt; T, or "entry" for stock.</li>
+    <li><strong>Guards:</strong> use only lines where both <em>n</em> and <em>n−1</em> have <code>k=1</code>, so that one sleep per line can be relied on. Leave out sleeps whose <code>s<sub>n−1</sub></code> lies within ±2 ms of T. The firmware decides on <code>rtc_time_diff</code> (pure RTC sleep), while <code>s</code> is esp_timer around <code>esp_light_sleep_start()</code>, entry and exit included.</li>
+  </ul>
+  <pre>./clock_drift.py bins ../../logs/2026-10-20__min_slp_sweep_busy200__uart.log --skip 600 --length 4200   # --per-decade 2, --min-own 1</pre>
+  <div class="note"><strong>Measured 2026-10-20 (runs 1–2): the timing noise is 0.36–0.40 ms per interval</strong>, 10× less than the 3.5 ms assumed below: the line is short, and the UART is flushed before sleep. The SE figures quoted below are therefore pessimistic. Per run: about ±30–45 ppm for 1–3 s and 3–10 s sleeps, and about ±40 ppm for 0.3–1 s. Even 10–100 ms bins are usable in µs per sleep (±20 µs).</div>
+  <div class="note"><strong>Host stamps are corrected for each line's wire time</strong> (<code>8172aec</code>; <code>-b/--baud</code>). The host stamps a line when its last byte arrives, and each character takes 86.8 µs at 115200 baud. <code>r=</code> and <code>s=</code> gain digits at 10 ms, 100 ms and 1 s, so before the correction a short sleep after a long one showed up to +600 µs of "error" (a staircase with steps at exactly those lengths). An earlier note here called this a fixed per-sleep esp_timer offset; that was wrong. After the correction, sleeps under 300 ms show 0 ± 25 µs in every run. The overall fits are unchanged, because the shift telescopes.</div>
+  <h3><code>clock_drift.py matrix</code>: previous sleep × timed sleep</h3>
+<pre>./clock_drift.py matrix ../../logs/2026-10-20__min_slp_sweep_busy200__uart.log --skip 600 --length 4200              # two matrices per run: µs per sleep (all columns) + ppm (sleeps over 100 ms); --unit mixed/ppm/us for one
+./clock_drift.py matrix … --unit us --vs-stock     # µs per sleep, minus the pooled stock runs' same cell
+./clock_drift.py matrix … --per-decade 2           # 8×8 cells (noisy within one run)</pre>
+  <p>One matrix per run. Rows are the previous sleep (it decides the period source; the share of post-wake readings is in brackets), and columns are the sleep being timed. Each cell is Σerror / Σsleep ±SE (n). The 1–10 ms column can't resolve ppm: 25 µs of noise over a few ms is thousands of ppm. Read it in µs.</p>
+  <h3>First results (runs 1–3, minutes 10–70; run 3 only 29 min so far; die 24.9–41.0, 25.0–40.0 and 25.0–40.1 °C)</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Previous sleep</th><th>Timed 1–10 s: stock</th><th>fix-200</th><th>fix-0</th><th>Timed 0.1–1 s: stock</th><th>fix-200</th><th>fix-0</th></tr></thead>
+    <tbody>
+      <tr><td>1–10 ms</td><td>+1217±55</td><td>+1142±75 (entry)</td><td>+716±65</td><td>+632±82</td><td>+327±86 (entry)</td><td>+204±102</td></tr>
+      <tr><td>10–100 ms</td><td>+1200±48</td><td>+1348±55 (entry)</td><td>+848±77</td><td>+468±74</td><td>+498±81 (entry)</td><td>+108±94</td></tr>
+      <tr><td>0.1–1 s</td><td>+1027±51</td><td>+613±62 (70 % pw)</td><td>+426±74</td><td>+445±69</td><td>+136±76</td><td>−107±109</td></tr>
+      <tr><td>1–10 s</td><td>+912±47</td><td>+164±44 (pw)</td><td>+53±69</td><td>+493±63</td><td>−164±76 (pw)</td><td>−241±110</td></tr>
+    </tbody>
+  </table></div>
+  <ul>
+    <li><strong>A post-wake reading after even a 1–100 ms sleep beats the entry reading</strong> for the next long sleep: +716/+848 against +1142/+1348 ppm (fix-0 against fix-200, same rows). So g(short) ≈ +400–500 ppm &gt; 0, and in every cell where the threshold matters (rows below T), the post-wake reading is closer to 0. <strong>Preliminary prediction: a smaller threshold is strictly better, with 0 the optimum.</strong> Caveat: these are different runs, so different temperatures; pass 2 and the temperature-matched analysis will check it.</li>
+    <li><strong>The overcorrection</strong> (late wakeups, esp-wzh's concern) sits in the bottom row: a 0.1–1 s sleep after a 1–10 s sleep gives −164 / −241 ppm, about −0.1 ms per sleep. That row is post-wake for every threshold up to 1000 ms, so the threshold doesn't change it.</li>
+    <li><strong>Per sleep by its own length</strong> (µs): 0.3–1 s: stock +380, fix-200 +155, fix-0 +38. 1–3 s: +1603 / +1044 / +790. 3–10 s: +6754 / +5112 / +3119. Sleeps under 300 ms: 0 within ±25 µs everywhere.</li>
+    <li><strong>The cooling curve from <code>c</code></strong> (RC at calibration against its neighbours, fix-200): entry −520…−560 ppm; post-wake after 0.3–1 s +322, after 1–3 s +622, after 3–10 s +974. The die is still cooling 1–3 s into a sleep. This analysis doesn't use host stamps, so the correction doesn't affect it.</li>
+  </ul>
+  <h3>Prediction for the remaining thresholds (written 2026-10-20 15:45 UTC, before runs 4–8)</h3>
+  <p>All runs replay the same seeded sleeps, so each run's ppm can be predicted from runs 1–3. For each of the 2,348 sleeps present in all three, take its error from the run where its period came from the right source: post-wake (previous sleep &gt; T) from run 3; entry from run 2 (previous &lt; 200 ms) or from run 1 (otherwise). Sanity check against the measured runs: 200 ms predicted +620 / measured +617, 0 ms +432 / +418, stock +909 / +867. That gives a cross-run mismatch of about 15–40 ppm, so read the predictions as ±40 ppm.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Threshold</th><th>stock</th><th>1000</th><th>500</th><th>200</th><th>100</th><th>50</th><th>10</th><th>0</th></tr></thead>
+    <tbody>
+      <tr><td>Predicted ppm</td><td>+909</td><td><strong>+716</strong></td><td><strong>+668</strong></td><td>+620</td><td><strong>+581</strong></td><td><strong>+555</strong></td><td><strong>+486</strong></td><td>+432</td></tr>
+      <tr><td>Measured (min 10–70)</td><td>+867</td><td>+727</td><td>+675</td><td>+617</td><td>+561</td><td>+620 (cold run)</td><td>+482</td><td>+418</td></tr>
+    </tbody>
+  </table></div>
+  <p><strong>Run 5 (T = 50) cell by cell</strong>, over the 2,334 sleeps common to runs 1, 2, 3 and 5; measured − predicted, ppm of sleep time. Timed 0.1–1 s column: +65, +59, −8, −42 (±91…120, all within 1σ). Timed 1–10 s column: +113, +54, +89, +104 (±61…107). Every long-sleep cell is shifted up by about +90 ppm, entry rows and post-wake rows alike, while medium sleeps are not. That is a source-independent offset of the long sleeps in this cold run (die 22–27 °C), not a wrong row structure. Overall, as ppm of sleep time: predicted +646, measured +729.</p>
+  <p><strong>Run 5's last hour</strong> (01:47–02:47 UTC on 2026-10-21; <code>--skip 30539 --length 34139</code>; die 23.0–40.0 °C, mean 29.8, i.e. like runs 2–4): <strong>+564.6 ±1.1 ppm, against the prediction of +555 ±40.</strong> Matrix, long sleeps: +1152, +1215, +492, +135 (predicted +1180, +1235, +393, +123). 0.1–1 s sleeps: +319, +385, −146, −179 (predicted +332, +328, −131, −207). Caveat: these are other sleeps of the seeded sequence (lines ~24,000–27,000, not ~470–3,140), with the same distribution but not the same sleeps. So in run 5, the cold hour (22–27 °C) missed by +65 and the hour with a hot phase matches. That supports the temperature explanation.</p>
+  <div class="note"><strong>The heating is deliberate</strong> (user, 2026-10-21). During each run the user puts the chip on a hot surface for a while (die up to about 40–43 °C) to simulate real-world temperature drift. The 25 → 40 °C phases are the test stimulus, not an unknown disturbance. Their timing and length differ per run, though, so each run's minutes 10–70 got a different dose (run 5 none, run 8 mostly hot). <strong>Suggested for pass 2:</strong> heat at the same minutes in every run, e.g. on at minute 35 and off at minute 55, so every window has the same temperature profile and the ramps can be pooled.</div>
+  <div class="note"><strong>Pass 2 is NOT heated</strong> (user, 2026-10-21 08:20): from run 9 on, the chip stays off the hot surface, so the temperature is stable (cold). So pass 2 is a second <em>condition</em>, not a repeat. Pass 1 against pass 2 per threshold = the effect of the heating cycles. The repeatability check is pass 2 against pass 1's <strong>cold phase</strong>. The fixed-heating-minutes suggestion above is moot. Run 9 (stock, unheated) belongs to pass 2; pass 1 has a single, heated stock run (run 1).</div>
+  <h3>Prediction for pass 2 (written 2026-10-21 08:25 UTC, before any pass 2 data): pass 1's cold-phase wall ppm</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Threshold</th><th>0</th><th>10</th><th>50</th><th>100</th><th>200</th><th>500</th><th>1000</th><th>stock</th></tr></thead>
+    <tbody>
+      <tr><td>Predicted (pass 1, die ≤ 28 °C)</td><td>+416</td><td>+471</td><td>+620</td><td>+752 (only 254 lines: weak)</td><td>+668</td><td>+680</td><td>+774</td><td>+1018</td></tr>
+      <tr><td>Measured, pass 2</td><td>+462 (run 11)</td><td></td><td>+549 (run 12)</td><td>+625 (run 10)</td><td></td><td></td><td>+740 (run 13)</td><td>+1015 (run 9)</td></tr>
+    </tbody>
+  </table></div>
+  <p><strong>Pass 2 matrices, runs 9–11</strong> (written 2026-10-21 12:05 UTC; log lines 08:15–11:58 cut to a scratch file, <code>matrix --skip 600 --length 4200 --order threshold</code>; all three at die 24.6–27.0 °C). The 1–10 s column, rows = previous sleep 1–10 ms / 10–100 ms / 0.1–1 s / 1–10 s, ppm:
+  T=0 +924 / +914 / +483 / +195; T=100 +1176 / +1410 / +499 / +186; stock +1366 / +1424 / +1224 / +950.
+  (1) <strong>The composition rule holds at constant temperature</strong>: T=100's entry rows match stock (the 10–100 ms row +1410 vs +1424; the 1–10 ms row +1176 vs +1366, −190, about 2σ) and its post-wake rows match T=0 (+499 vs +483, +186 vs +195).
+  (2) <strong>The bad cells are not about ambient temperature</strong>: with the die sensor flat at 25–27 °C, the post-wake reading after a sleep under 100 ms is still almost as bad as the entry reading (+920 vs +1400). The cause is the 200 ms busy window heating the die locally. That is about +1400 / 1540 ≈ 0.9 °C, which the 1 °C sensor can't see. It decays with a time constant somewhere between 0.1 and a few seconds (+483 after a 0.1–1 s sleep, +195 after 1–10 s). This is the direct physical reason the MIN_SLP_MS premise is backwards.
+  (3) A cold reading applied to a short (hot) sleep reads low: T=0, 0.1–1 s column, row 1–10 s gives −266 ±88 ppm, which is the expected sign.
+  (4) The post-wake rows of T=0 run about +70…+90 above pass 1's (+393 → +483, +123 → +195). This is the same cold offset run 5 showed.
+  (5) <strong>Follow-up estimate</strong>, not measured: after a sleep under ~100 ms, keep the last long-sleep reading. That would move T=0's two worst long-sleep cells (311 of 653 long sleeps) from ~+918 to ~+330, i.e. roughly +462 → ~+240 ppm overall (those sleeps are ≈ 37 % of wall time; 0.37 × 590 ≈ 220 ppm).
+  The µs columns (sleeps under 100 ms) show only ±tens of µs per sleep: nothing there.</p>
+  <p><strong>Run 12 (T = 50) matrix</strong> (added 2026-10-21 13:20 UTC; die 25.0–27.0 °C). 1–10 s column, same rows: +1120 / +1164 (28 % post-wake) / +451 / +173. The post-wake rows agree with T=0 and T=100 (+451 vs +483 / +499; +173 vs +195 / +186). For the mixed 10–100 ms row the rule predicts 0.28 × 914 + 0.72 × 1417 ≈ +1276; it measured +1164 ±53, about 2σ low. In the entry 1–10 ms row, T=100 and T=50 agree (+1176, +1120) and stock is the odd one out (+1366 ±55, about 3σ above): so the stock cell looks high rather than the fix runs low. Cause unknown; worth one look in the final analysis. Pass 2 totals compared with pass 1's heated run, per threshold: 0 +418 → +462, 50 +620 → +549, 100 +561 → +625, stock +868 → +1015. Without the heating the stock error goes up (the hot phases mask part of it), while the fix thresholds barely move.</p>
+  <p class="muted">Expect pass 2 to come out somewhat lower than these if part of pass 1's cold phase was still cooling down after heating (that history is in the cold numbers). Comparing pass 2 with pass 1's overall values instead shows how much the heating cycles lowered the error.</p>
+  <h3>Phase split (2026-10-21 07:40 UTC): wall ppm by the die temperature at wake</h3>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Threshold</th><th>cold ≤ 28 °C</th><th>ramp</th><th>hot ≥ 37 °C</th><th>sleeps ≥ 1 s, cold / hot (ppm of sleep)</th></tr></thead>
+    <tbody>
+      <tr><td>0</td><td><strong>+416</strong> (1978)</td><td>+535 (216)</td><td>+394 (333)</td><td>+542 / +506</td></tr>
+      <tr><td>10</td><td><strong>+471</strong> (1810)</td><td>+531 (248)</td><td>+418 (464)</td><td>+601 / +534</td></tr>
+      <tr><td>50</td><td><strong>+620</strong> (2525)</td><td>–</td><td>–</td><td>+790 / –</td></tr>
+      <tr><td>100 (partial)</td><td>+752 (254)</td><td>+409 (147)</td><td>+488 (1289)</td><td>+929 / +629</td></tr>
+      <tr><td>200</td><td><strong>+668</strong> (1365)</td><td>+416 (273)</td><td>+645 (890)</td><td>+858 / +794</td></tr>
+      <tr><td>500</td><td><strong>+680</strong> (2531)</td><td>–</td><td>–</td><td>+849 / –</td></tr>
+      <tr><td>1000</td><td><strong>+774</strong> (1793)</td><td>+729 (213)</td><td>+554 (527)</td><td>+960 / +695</td></tr>
+      <tr><td>stock</td><td><strong>+1018</strong> (605)</td><td>+775 (108)</td><td>+842 (1813)</td><td>+1255 / +1032</td></tr>
+    </tbody>
+  </table></div>
+  <p>The cold phase, which every run has, is monotonic in the threshold: 0 &lt; 10 &lt; 50 &lt; 200 &lt; 500 &lt; 1000 &lt; stock. The only exception is 100, with just 254 cold lines so far. Heating lowers the error in every run (hot 20–260 ppm below cold), with the fix and without. The ramps are short and scatter. This replaces the cross-run regression below as the main temperature view, because that regression mostly measured the heating dose per run.</p>
+  <h3>Where the overall ppm comes from (2026-10-21 07:50 UTC)</h3>
+  <p>Each cell's share of the run's wall ppm (Σ error of the cell / Σ host time of the run; the cells add up to the total, about +15 ppm above <code>fit</code>, which uses a regression):</p>
+  <ul>
+    <li><strong>96–100 % comes from the 1–10 s column</strong> (long sleeps): T = 0 +433 of +433, T = 50 +615 of +626, stock +843 of +880. Sleeps under 1 s add −6…+36 ppm in total. The overcorrection cells (0.1–1 s after long sleeps) add only −2…−5 ppm.</li>
+    <li><strong>At T = 0, 77 % of the remaining error is long sleeps after a sleep under 100 ms</strong> (+128 and +206 of +433): the post-wake reading after a short sleep is still warm. That is the floor of this approach, because no reading taken before the long sleep sees its cooling.</li>
+    <li><strong>T = 50 against T = 0</strong> (+193): mostly the two rows below 100 ms (+63 and +79), where 50 uses entry readings for previous sleeps of 10–50 ms. The other rows add +18 and +25, which is temperature (run 5 had no hot phase).</li>
+    <li><strong>Stock</strong> is spread over all rows (+193…+274 each): the entry reading is bad whatever came before.</li>
+  </ul>
+  <h3>Temperature dependence of the prediction miss (2026-10-21 07:35 UTC, runs 1–7 plus run 8 at 34 min)</h3>
+  <p>The miss (measured − predicted) of each run follows its mean die temperature in minutes 10–70: <strong>−8.5 ppm per °C, r = −0.92 over 8 runs</strong>. Around that line, every run is within about ±19 ppm. Run 5 (23.5 °C): miss +65 → +20 after the line. Run 6 (25.0): +6 → −26. Stock (35.6): −42 → +16. Run 8 (38.6, partial): −97 → −14. So a warmer chip shows less error for the same period-source pattern, and the run 5 "miss" is the cold end of this line, not a mechanism failure. Corrected to a common 29 °C, the ordering is 0 +412, 10 +482, 100 +566 (partial), 50 +574, 200 +632, 500 +641, 1000 +727, stock +924 ppm: monotonic except 100/50, which are within the ±19 ppm. Caveats: a run's mean hides swings of up to 25–43 °C; time of day is confounded with temperature; the cause is not established (tempco or self-heating ΔT may shrink when the chip is hot). Stock's own 10-min windows point the same way (+1056 at 26 °C, ≈ +860 at 39 °C). <strong>Pass 2 is the test:</strong> it repeats the same thresholds at other temperatures.</p>
+  <p>Temperature check of runs 1–3 (10-min windows, die 25–27 °C only): stock +1056, fix-200 +613…+697, fix-0 +364…+525. The ordering is not a temperature effect. Windows that contain a fast die change (25 → 40 °C) scatter more (fix-0: +323 and +636).</p>
+  <h3>Mechanism (2026-10-20, from runs 1–4)</h3>
+  <ul>
+    <li><strong>Error of one sleep ≈ (mean RC frequency during the sleep) − (RC frequency when its period was measured)</strong>, in ppm. RC frequency rises about 1540 ppm per °C of cooling.</li>
+    <li><strong>Cooling curve</strong> (run 3 <code>c</code>, post-wake readings against their neighbours, by the previous sleep's length): about −440 ppm at 2–20 ms, −300 at 50–100 ms, −155 at 0.1–0.2 s, +9 at 0.2–0.5 s, +187 at 0.5–1 s, +446 at 1–2 s, +534 at 2–5 s, +804 at 5–10 s. That is about +400 ppm per decade from 50 ms on, still rising at 10 s: several thermal time constants, die → package → board. The full span is about 1250 ppm ≈ 0.8 °C, below what the die sensor resolves.</li>
+    <li><strong>The entry reading</strong> is taken at the hottest moment (end of the active window), so every sleep long enough to cool runs fast: stock +900…+1300 ppm for 1–10 s sleeps. <strong>The post-wake reading</strong> is taken at the end of the previous sleep. It is colder than the entry reading by the 200 ms of heating on top (about 300–400 ppm after a short previous sleep, about 750–800 after a long one). After a long previous sleep it is near the cold end: long sleeps about +100 ppm, but 0.1–1 s sleeps −130…−210 ppm, because their average still includes the hot start.</li>
+    <li><strong>The threshold changes no sleep's physics.</strong> It only picks, per sleep, which of the two readings is used, by the previous sleep's length. So matrix(T) = the post-wake matrix's rows above T + the entry matrix's rows below T. That is the prediction method, and it is why it works: run 4 was predicted +716 ±40 and measured +727. In every row the post-wake cell is the better one, so ppm(T) is monotonic and T = 0 is the optimum on this metric. The +418 ppm left at T = 0 is cooling during the long sleep itself, after the last reading. No reading taken before a sleep can know about it.</li>
+    <li><strong>Cross-run reproducibility of one cell with the same source</strong> is about ±100–160 ppm (1–10 s column) and up to ±350 ppm (0.1–1 s column), e.g. the entry rows of stock vs run 4. The ±40 ppm per run comes from averaging over cells. Pass 2 will measure it properly.</li>
+    <li><strong>Detail:</strong> sleeps after a 1–2.2 ms "sleep" read +26 ppm, against −440 one bin later. Those were probably rejected sleeps (no post-wake reading, so the stale earlier value). Not investigated.</li>
+  </ul>
+  <p><strong>The two analyses as planned:</strong></p>
+  <ol>
+    <li><strong>Cooling curve from <code>c</code> alone</strong> (no host timing involved). Group <code>c</code> by source and by bins of <code>s<sub>n−1</sub></code>. The T = 0 run gives the post-wake reading after every previous-sleep length, i.e. the RC frequency (≈ die temperature) after 1 ms … 10 s of cooling. The stock run gives the entry reading as the hot reference. One reading has about 920 ppm of noise, so about 1,000 readings per bin bring it down to about ±30 ppm. This shows directly how long the die takes to cool, which is the physics behind any threshold value.</li>
+    <li><strong>Timing error per sleep, by source.</strong> Per interval: <code>(t<sub>n</sub> − t<sub>n−1</sub>) − (host<sub>n</sub> − host<sub>n−1</sub>)</code> = error of sleep <em>n</em> + about 3.5 ms of noise (the active window is timed by XTAL and adds no error). Regress it on <em>s<sub>n</sub></em>, separately per source × decade of <em>s<sub>n</sub></em>, pooling all runs: the sleep sequence is the same in every run, only the source changes. For long sleeps (1–10 s), about ±30 ppm per class and run. Short next sleeps (≤ 1 s) give ±180 ppm or worse per run. That is the late-wakeup side, which can only be seen roughly, even pooled.</li>
+  </ol>
+  <p><strong>Testable model.</strong> If using the post-wake reading after a previous sleep of length <em>s</em> gains <em>g(s)</em> ppm over the entry reading for the following sleep, then:</p>
+  <pre>ppm(T) = ppm(stock) − Σ over sleeps with s_prev &gt; T of g(s_prev) · (share of sleep time)</pre>
+  <ul>
+    <li><em>g</em> comes from analysis 2, or approximately from the <code>c</code> differences of analysis 1. Predicting each run's overall ppm from it and comparing with the measured value is a consistency check of the whole picture.</li>
+    <li>If <em>g</em> is about constant, ppm(T) falls on a straight line over log T between stock and T = 0.</li>
+    <li>If <em>g</em> is small for short <em>s</em> (die still warm after a short sleep, so little gain), the curve is flat at low T and the threshold costs nothing there.</li>
+    <li>If <em>g</em> &lt; 0 for short <em>s</em>, a threshold actually helps. That is the original reason for the 50 ms constant, now testable.</li>
+  </ul>
+</section>
+
+<section id="decide">
+  <h2><span class="n">7</span>Decisions needed</h2>
+  <ol>
+    <li><span class="tag keep">accepted 2026-10-20</span> <strong>Tick rate 1 kHz</strong>, <code>IDLE_TIME_BEFORE_SLEEP=2</code>.</li>
+    <li><span class="tag keep">accepted 2026-10-20</span> <strong>Distribution floor 1 ms</strong> (4 equal decades).</li>
+    <li><span class="tag keep">accepted 2026-10-20</span> <strong>Fixed PRNG seed</strong>, <strong>stock bookends</strong>, <strong>shuffled order</strong>, <strong>logging the actual sleep</strong> (on the condition that logging doesn't slow the cycle down; met by the fixed active window, §3).</li>
+    <li><span class="tag keep">in use 2026-10-20</span> <strong>Busy time:</strong> a fixed 200 ms window (<a href="#busy">§1</a>); the campaign started with it. A possible second day at 50 ms instead of an exact repeat is still open.</li>
+    <li><span class="tag keep">decided 2026-10-20</span> <strong>70 min per run, two passes</strong> (pass 2 in reverse order), ≈ 20 h in all. It replaces 2.5 h × 9 runs.</li>
+    <li><span class="tag keep">in use 2026-10-20</span> <strong>A line per wake</strong> (<code>REPORT_EVERY=1</code>, now the Kconfig default).</li>
+  </ol>
+</section>
+
+</div>
+<script>
+// Remember the checklist in this browser only; the page works without it.
+document.querySelectorAll('.step input[type=checkbox]').forEach(cb => {
+  const key = 'min-slp-sweep:' + cb.id;
+  try { cb.checked = localStorage.getItem(key) === '1'; } catch (e) {}
+  const sync = () => cb.closest('.step').classList.toggle('done', cb.checked);
+  sync();
+  cb.addEventListener('change', () => { sync(); try { localStorage.setItem(key, cb.checked ? '1' : '0'); } catch (e) {} });
+});
+</script>
+</body>
+</html>

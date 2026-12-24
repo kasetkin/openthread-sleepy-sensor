@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Implementation plan: [[short title]]</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tickets.css">
+</head>
+<body>
+<!--
+  Plan template. Copy to docs/tickets_and_plans/<id>_plan_<slug>.html, with the ticket's ID prefix and slug
+  (docs/tickets_and_plans/fw-0007_ticket_x.html's plan is docs/tickets_and_plans/fw-0007_plan_x.html), then:
+  - Replace every [[...]] placeholder; none may be left (grep -n '\[\[' the new file).
+  - Each phase is a ticket for /implement ("FW-n P2"). Its fields block holds its own Status and Blocked by;
+    a phase is ready when everything it names is Done, Closed or answered.
+  - Delete these HTML comments, and any optional part you don't use.
+  - Conventions: docs/agents/issue-tracker.md. Terms: GLOSSARY.md.
+-->
+<main>
+  <div class="eyebrow">Plan · [[FW-n]] · openthread-sleepy-sensor · implementation</div>
+  <h1>Implementation plan: [[short title]]</h1>
+  <p class="lede">The order of work for <a href="[[fw-000n_ticket_slug.html]]">ticket [[FW-n]]</a>. [[The strands of work, which
+    one comes first and why, and the first step that changes the device.]]</p>
+
+  <div class="fields">
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">[[written YYYY-MM-DD; Q1&ndash;Qn open; not implemented]]</span></span></div>
+    <div class="field"><span class="k">Type</span><span class="v">Implementation plan</span></div>
+    <div class="field"><span class="k">Ticket</span><span class="v"><a href="[[fw-000n_ticket_slug.html]]"><code>[[fw-000n_ticket_slug.html]]</code></a> ([[FW-n]])</span></div>
+    <div class="field"><span class="k">Author</span><span class="v">[[Claude]]</span></div>
+    <div class="field"><span class="k">Created</span><span class="v mono">[[YYYY-MM-DD]]</span></div>
+    <div class="field"><span class="k">Blocked by</span><span class="v"><span class="pill ok">None</span> <span class="tag">[[or the Qs and ticket IDs the plan as a whole waits on]]</span></span></div>
+  </div>
+
+  <!-- Optional: what reading the code found that the ticket does not cover. Findings that need a decision become Qs. -->
+  <div class="callout info">
+    <p>Built from a read of the code at <code>[[commit]]</code>, not from the ticket alone. [[N]] things the ticket
+      does not cover turned up. They are folded in below, and the ones that need a decision are Q1&ndash;Qn (§2).</p>
+    <ol>
+      <li><b>[[Finding.]]</b> [[Evidence, and where it is folded in.]]</li>
+    </ol>
+  </div>
+
+  <h2>1. Phase order and why</h2>
+  <p>[[Why this order: what can be proved without the device, and which is the first to change
+    what the device does.]]</p>
+  <!-- Overview only. Each phase's own fields block is the source of truth for its Status and Blocked by. -->
+  <div class="table-wrap"><table>
+    <thead><tr><th>Phase</th><th>What</th><th>Where</th><th>Changes device behaviour?</th></tr></thead>
+    <tbody>
+      <tr><td class="id">P1</td><td>[[...]]</td><td>[[code, device, border router, HA, owner]]</td><td>[[no: same behaviour]]</td></tr>
+      <tr><td class="id">P2</td><td>[[...]] <span class="pill sm open">stop</span></td><td>[[...]]</td><td>[[...]]</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>2. Questions for the owner</h2>
+  <!-- Each Q has a recommendation the plan assumes until answered. Answered: pill "ok" Answered, the owner's words
+       and date; the answer also goes into the ticket as its next D-number. -->
+  <p>Each comes from the code or the logs, not from the ticket's decisions. Each has a recommendation, which this plan
+    assumes until it is answered.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>ID</th><th>Question</th><th>Recommendation</th><th>Blocks</th></tr></thead>
+    <tbody>
+      <tr><td class="id">Q1</td><td>[[Question, with the evidence behind it.]]</td>
+        <td><span class="pill sm open">Open</span> [[Recommended option, and why.]]</td><td>[[P2]]</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>3. P1 &mdash; [[title]]</h2>
+  <!-- Status: pill "open" for Open and In progress, pill "ok" for Done; the tag gives the date and commits. -->
+  <div class="fields">
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">[[not started]]</span></span></div>
+    <div class="field"><span class="k">Blocked by</span><span class="v"><span class="pill ok">None</span> <span class="tag">[[or phases, Qs, ticket IDs]]</span></span></div>
+  </div>
+  <p>[[What this phase changes and the design behind it.]]</p>
+  <!-- Tick a task when done: class="box done", with <span class="result">Done YYYY-MM-DD.</span> after its text. -->
+  <ol class="tasks">
+    <li><span class="box"></span><span>[[Task.]]</span></li>
+    <li><span class="box"></span><span>Checks: [[what must hold before the phase is Done]].</span></li>
+  </ol>
+  <!-- Optional, after the phase runs: what differed from the plan. -->
+  <p><b>As run ([[YYYY-MM-DD]]).</b> [[...]]</p>
+
+  <!-- A stop phase ends with something only the owner can do; /implement stops there. -->
+  <h2>4. P2 &mdash; [[title]] <span class="pill sm open">stop</span></h2>
+  <div class="fields">
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">[[not started]]</span></span></div>
+    <div class="field"><span class="k">Blocked by</span><span class="v">P1, [[Q1]]</span></div>
+  </div>
+  <ol class="tasks">
+    <li><span class="box"></span><span>[[Task.]]</span></li>
+    <li><span class="box"></span><span>Stop for the owner: [[the decision or action needed]].</span></li>
+  </ol>
+
+  <h2>5. Verification</h2>
+  <ul class="checks">
+    <li><span class="box"></span><span>P1: [[...]]</span></li>
+    <li><span class="box"></span><span>The firmware builds without new warnings at each phase's last commit.</span></li>
+  </ul>
+
+  <h3>Explicitly not in this change</h3>
+  <ul>
+    <li>Everything in the ticket's "Out of scope". [[Anything else this plan leaves out.]]</li>
+  </ul>
+
+  <h2>Activity</h2>
+  <!-- Dated entries, oldest first. Append; don't rewrite. -->
+  <div class="log">
+    <div><div class="when">[[YYYY-MM-DD]]</div>Claude reads ticket [[FW-n]] at <code>[[commit]]</code> and writes this
+      plan. [[N findings not in the ticket]]; Q1&ndash;Qn open for the owner. Not implemented.</div>
+  </div>
+
+  <footer>Related: <a href="[[fw-000n_ticket_slug.html]]">[[FW-n]] ticket</a>, [[files and other plans]].</footer>
+</main>
+</body>
+</html>

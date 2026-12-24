@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ML-EID Source Address</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tickets.css">
+</head>
+<body class="legacy">
+<div class="page">
+<header>
+  <div class="eyebrow">Plan FW-6 · openthread-sleepy-sensor firmware</div>
+  <h1>Let OpenThread choose the source address, so MQTT leaves from the ML-EID</h1>
+  <p class="lede">Firmware 48aa99b dials the broker at the OTBR's mesh-local EID, but the broker sees the connection coming from the device's OMR address. With <code>CONFIG_LWIP_HOOK_IP6_SELECT_SRC_ADDR_NONE=y</code>, lwIP chooses the source itself. ESP-IDF hands it every mesh-local address marked deprecated, so the OMR address wins while it is preferred. The fix is one sdkconfig line. It switches on ESP-IDF's existing hook, which asks OpenThread to choose, and OpenThread picks the ML-EID for a mesh-local destination.</p>
+  <div class="facts">
+    <span class="chip done">DONE · ffabc60, verified 1 h</span>
+    <span class="chip open">Outage test postponed (parent ticket)</span>
+    <span class="chip">Created 2026-09-30</span>
+    <span class="chip">Part of <a href="fw-0006_ticket_mqtt_broker_ml_eid.html">fw-0006_ticket_mqtt_broker_ml_eid.html</a></span>
+    <span class="chip">Change: 1 Kconfig line, no code</span>
+    <span class="chip">ESP-IDF v6.0.2</span>
+  </div>
+  <nav class="toc" aria-label="Contents">
+    <a href="#result">0 · Result</a>
+    <a href="#seen">1 · What we saw</a>
+    <a href="#cause">2 · Cause</a>
+    <a href="#fix">3 · Fix</a>
+    <a href="#checked">4 · Checked in the sources</a>
+    <a href="#risks">5 · Risks</a>
+    <a href="#steps">6 · Steps</a>
+    <a href="#done">7 · Done when</a>
+    <a href="#rollback">8 · Rollback</a>
+    <a href="#refs">9 · References</a>
+  </nav>
+</header>
+
+
+<section id="result">
+  <h2><span class="n">0</span>Result, 2026-09-30</h2>
+  <p>Commit <strong>ffabc60</strong> was installed by OTA at 05:48 UTC (<code>ota_push.py --install</code>). The first connect after the reboot:</p>
+  <pre>10:48:39: Client ESP32_8e2674 [fd00:db8:2:1:1111:2222:3333:bb02:52398] disconnected: session taken over.
+10:48:39: New client connected from fd00:db8:1:1:1111:2222:3333:aa02:59781 as ESP32_8e2674 (p4, c0, k0, u'&lt;mqtt-user&gt;').</pre>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Check (05:48–06:54 UTC)</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td>Hook linked</td><td class="ok"><code>.text.lwip_hook_ip6_select_source_address</code> at <code>0x420595ac</code> (0xbe bytes), from <code>libopenthread.a(esp_openthread_lwip_netif.c.obj)</code>, referenced by <code>liblwip.a(ip6.c.obj)</code>. The image is 336 bytes larger.</td></tr>
+      <tr><td>Source address</td><td class="ok">14 of 14 connects came from the ML-EID, none from OMR.</td></tr>
+      <tr><td>Session and subscribes</td><td class="ok">13 takeovers; one subscribe burst after boot, then none.</td></tr>
+      <tr><td>Image</td><td class="ok"><code>ota/installed = ffabc60</code>, boot count stays at 308, no second reboot.</td></tr>
+      <tr><td>Cycles</td><td class="ok">Every 294 s with no gap; 0 TX retries.</td></tr>
+      <tr><td><code>aw</code></td><td class="ok">576–613 ms steady, against the 6 h fit's ≈ 592 ms; unchanged from the OMR source (585–615 ms). The first two cycles after boot were 2982 and 905 ms, the usual after-boot pattern.</td></tr>
+      <tr><td>Frame size (optional)</td><td>Not measured. TX time per cycle fell by about 0.22 ms (≈ 7 bytes), which hints at context-0 compression.</td></tr>
+    </tbody>
+  </table></div>
+  <p>Steps 1–6 and 8 are done. Step 7, the parent ticket's LAN outage test, is postponed.</p>
+</section>
+
+<section id="seen">
+  <h2><span class="n">1</span>What we saw</h2>
+  <p>48aa99b was installed by OTA at 05:10 UTC on 2026-09-30. Its <code>secrets.yaml</code> sets <code>mqtt_broker_address</code> to the OTBR's ML-EID.</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Where</th><th>Line</th><th>Reading</th></tr></thead>
+    <tbody>
+      <tr><td>UART, <code>logs/2026-09-30__ipv6_addr__uart.log</code> (end)</td><td><code>connecting (persistent) to mqtt://[fd00:db8:1:1:1111:2222:3333:aa01]:1883</code><br><code>session resumed, subscribed</code><br><code>OTA image confirmed by successful publish — rollback cancelled</code></td><td class="ok">The destination is the ML-EID and it works: session kept, image confirmed.</td></tr>
+      <tr><td>Broker, 10:10:22 and 10:15:18 (broker clock, UTC+5)</td><td><code>New client connected from fd00:db8:2:1:1111:2222:3333:bb02:52389 as ESP32_8e2674</code></td><td class="bad">The source is still the device's OMR address, not its ML-EID <code>fd00:db8:1:1:1111:2222:3333:aa02</code>.</td></tr>
+    </tbody>
+  </table></div>
+  <p>The ticket's first check therefore fails. MQTT still depends on the OMR prefix for as long as that prefix is preferred. A connect that is in flight when the prefix is withdrawn can still be aborted, as happened on 09-29.</p>
+</section>
+
+<section id="cause">
+  <h2><span class="n">2</span>Cause</h2>
+  <ol>
+    <li><strong>ESP-IDF adds mesh-local addresses to lwIP as deprecated, on purpose.</strong> <code>process_thread_address()</code> in <code>esp_openthread_netif_glue.c</code> sets <code>preferred = 0</code> for any address in the mesh-local prefix. The ML-EID lands in lwIP as <code>IP6_ADDR_DEPRECATED</code>. The RLOC is not added to lwIP at all.</li>
+    <li><strong>No hook is configured.</strong> The sdkconfig has <code>CONFIG_LWIP_HOOK_IP6_SELECT_SRC_ADDR_NONE=y</code>, so <code>ip6_select_source_address()</code> runs lwIP's own rules.</li>
+    <li><strong>lwIP applies rule 3 before rule 8.</strong> Rule 3 prefers a preferred address over a deprecated one. Rule 8 prefers a matching prefix, but it only breaks ties.</li>
+  </ol>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Candidate in lwIP</th><th>Scope</th><th>Preferred</th><th>Same /64 as <code>fd00:db8:1:…:aa01</code></th><th>lwIP picks</th></tr></thead>
+    <tbody>
+      <tr><td><code>fe80::1111:2222:3333:cc02</code></td><td>link-local</td><td>no</td><td>no</td><td class="lose">no: scope too small (rule 2)</td></tr>
+      <tr><td><code>fd00:db8:1:…:1111:2222:3333:aa02</code> ML-EID</td><td>ULA</td><td><strong>no</strong> (ESP-IDF)</td><td>yes</td><td class="lose">no: loses on rule 3</td></tr>
+      <tr><td><code>fd00:db8:2:1:…:bb02</code> OMR</td><td>ULA</td><td>yes</td><td>no</td><td class="win">yes</td></tr>
+    </tbody>
+  </table></div>
+  <p class="muted">During a withdrawal both ULAs are deprecated, and rule 8 then picks the ML-EID. That is why the outage case would probably have worked anyway, after one possibly aborted connect.</p>
+</section>
+
+<section id="fix">
+  <h2><span class="n">3</span>Fix</h2>
+  <pre>CONFIG_LWIP_HOOK_IP6_SELECT_SRC_ADDR_CUSTOM=y</pre>
+  <p>ESP-IDF's OpenThread component already contains <code>lwip_hook_ip6_select_source_address()</code> (<code>esp_openthread_lwip_netif.c:156</code>). Today the linker discards it because nothing calls it. With the hook configured, lwIP calls it first:</p>
+  <ul>
+    <li>If the netif isn't the Thread one (<code>name "ot"</code>), it returns NULL and lwIP falls back to its own rules. Wi-Fi is unaffected.</li>
+    <li>Otherwise it takes the OpenThread task-switching lock, calls <code>otIp6SelectSourceAddress()</code>, and returns the matching lwIP address. If lwIP doesn't hold that address, it returns NULL and lwIP falls back to its own rules.</li>
+  </ul>
+  <h3>What OpenThread picks (<code>Ip6::SelectSourceAddress</code>, <code>ip6.cpp:1356</code>)</h3>
+  <p>OpenThread gives its mesh-local addresses realm-local scope (3). When a candidate matches the destination's whole prefix, the selector treats the destination as having that candidate's scope. The ML-EID matches <code>fd00:db8:1:…/64</code>, so it wins on rule 2 against the OMR address, in either list order. The ML-EID beats the RLOC through the extra rule "EID source for a non-RLOC destination".</p>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Destination</th><th>OpenThread picks</th><th>Change from today</th></tr></thead>
+    <tbody>
+      <tr><td>Broker ML-EID <code>fd00:db8:1:…:aa01</code></td><td><code>fd00:db8:1:…:aa02</code> (ML-EID)</td><td class="ok">Changed, which is the point.</td></tr>
+      <tr><td>OMR broker <code>fd00:db8:2:1::…</code> (rollback value)</td><td>OMR address (longest prefix match)</td><td>Same.</td></tr>
+      <tr><td>NAT64 <code>fd00:db8:2:2::/96</code> (IPv4 broker)</td><td>OMR address (it shares <code>fd00:db8:2::/48</code>)</td><td>Same.</td></tr>
+      <tr><td>Link-local</td><td>link-local</td><td>Same.</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Why CUSTOM and not DEFAULT</h3>
+  <ul>
+    <li>Espressif's own OpenThread examples use CUSTOM: <code>ot_cli</code>, <code>ot_br</code> and <code>ot_trel</code> <code>sdkconfig.defaults</code>.</li>
+    <li>DEFAULT also compiles a weak stub that returns NULL (<code>lwip_default_hooks.c:60</code>). If OpenThread's version were ever left out of the link, DEFAULT would silently fall back to today's behaviour. CUSTOM would stop the build with an undefined symbol, which is the better way to fail.</li>
+  </ul>
+  <p class="muted">This corrects the "DEFAULT" suggested earlier in the session and saved to memory.</p>
+</section>
+
+<section id="checked">
+  <h2><span class="n">4</span>Checked in the sources, 2026-09-30</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Question</th><th>Answer</th></tr></thead>
+    <tbody>
+      <tr><td>Does the hook return an address lwIP will use?</td><td>Yes. esp_netif adds non-preferred addresses as <code>IP6_ADDR_DEPRECATED</code> (<code>esp_netif_lwip.c:2982</code>), which counts as valid. The hook matches only valid addresses, and lwIP accepts deprecated sources.</td></tr>
+      <tr><td>Is the lock new for the tcpip thread?</td><td>No. <code>openthread_netif_transmit()</code> (<code>esp_openthread_netif_glue.c:183</code>) already takes the same task-switching lock, on the same thread, for every outgoing packet. The netif's <code>mld_mac_filter</code> takes it too. The one place OpenThread waits on the tcpip thread, <code>otPlatUdpSocket()</code>, releases the lock first (<code>esp_openthread_udp.c:198</code>).</td></tr>
+      <tr><td>How often does it run?</td><td>For TCP, once per connect: the source is fixed in the PCB then. Per packet only for unbound UDP, and MQTT uses none.</td></tr>
+      <tr><td>Is the function in today's image?</td><td>It is compiled but discarded: <code>build/openthread-sleepy-sensor.map:9327</code> lists <code>.text.lwip_hook_ip6_select_source_address</code> at address <code>0x0</code> under discarded sections, 0xce bytes. After the change it must appear at a real address.</td></tr>
+      <tr><td>Does the reply path to the device's ML-EID work?</td><td>Yes. The host holds <code>fd00:db8:1:…:aa01/64</code> on <code>wpan0</code>, so the mesh-local /64 is a connected route. The OTBR add-on firewall is off (ticket §4).</td></tr>
+      <tr><td>Does the persistent session survive the address change?</td><td>Yes. Mosquitto keys the session by client id <code>ESP32_8e2674</code>, not by address. The first connect shows <code>session taken over</code> for the old OMR port.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="risks">
+  <h2><span class="n">5</span>Risks</h2>
+  <ul>
+    <li><strong>The hook blocks lwIP's thread while the OpenThread task holds its lock.</strong> Connect latency should not change, because every transmitted packet already waits on that lock. <code>aw</code> should stay on the 6 h fit; see step 6.</li>
+    <li><strong>It is a radio-adjacent change, but not a radio-mode change.</strong> Only the IPv6 source address of new connections changes. Poll period, rx-on-when-idle and CSL are untouched (see <code>hardware_radio_mode_change_near_attach</code>).</li>
+    <li><strong>If the hook misbehaves,</strong> a NULL return falls back to today's behaviour. A hang or failed publishes leave the image unconfirmed, and after 5 cycles the device reboots into 48aa99b (<code>UNCONFIRMED_OTA_REBOOT_AFTER_CYCLES</code>).</li>
+    <li><strong>The OTA download runs on 48aa99b</strong> with today's OMR source, so the download itself is unaffected. RCP 0x401 drops may still interrupt it. The in-cycle resume handled 4 of them on 09-30.</li>
+    <li><strong>A build without OpenThread</strong> would fail to link with CUSTOM. Every current build links OpenThread (shared sdkconfig), so this matters only for a future Wi-Fi-only image.</li>
+  </ul>
+</section>
+
+<section id="steps">
+  <h2><span class="n">6</span>Steps</h2>
+  <ol>
+    <li><span class="tag keep">done</span> <strong><code>sdkconfig.defaults</code>, lwIP block</strong> (after <code>CONFIG_LWIP_IPV6_NUM_ADDRESSES=8</code>): add <code>CONFIG_LWIP_HOOK_IP6_SELECT_SRC_ADDR_CUSTOM=y</code> with a short comment. ESP-IDF adds mesh-local addresses to lwIP as deprecated, so without the hook lwIP sends to a mesh-local broker from the OMR address. OpenThread's hook (<code>esp_openthread_lwip_netif.c</code>) picks the ML-EID instead. CUSTOM rather than DEFAULT, so the build fails if that function is missing.</li>
+    <li><span class="tag keep">done</span> <strong><code>sdkconfig</code>:</strong> apply the same choice: <code>…_CUSTOM=y</code>, <code># …_NONE is not set</code>, <code># …_DEFAULT is not set</code>. Then <code>grep SELECT_SRC sdkconfig</code> should show exactly that.</li>
+    <li><span class="tag keep">done</span> <strong>Build:</strong> <code>python3 $IDF_PATH/tools/idf.py build</code>. In <code>build/openthread-sleepy-sensor.map</code>, <code>.text.lwip_hook_ip6_select_source_address</code> must have a non-zero address and must no longer be under the discarded sections. Also run <code>grep -c lwip_hook_ip6_select_source_address build/*.map</code> before and after.</li>
+    <li><span class="tag keep">done</span> <strong>Commit</strong> the <code>sdkconfig.defaults</code> and <code>sdkconfig</code> change as soon as the build is clean, before deploying.</li>
+    <li><span class="tag keep">done</span> <strong>Stage and install</strong> with <code>tools/ota_push.py</code>. Before that, check that <code>ota/manifest</code> and the install flag carry nothing stale (the 09-21 downgrade trap).</li>
+    <li><span class="tag keep">done</span> <strong>Verify for ≥ 1 h</strong>, with the broker watcher running and no UART needed:
+      <ul>
+        <li>The first connect after the OTA boot shows <code>… [fd00:db8:2:…:bb02:…] disconnected: session taken over</code>, then <code>New client connected from fd00:db8:1:1:1111:2222:3333:aa02:… as ESP32_8e2674 (p4, c0 …)</code>.</li>
+        <li>Every later connect comes from <code>fd00:db8:1:…:aa02</code>, and no connect comes from <code>fd00:db8:2:…:bb02</code>.</li>
+        <li>There is one subscribe burst after the boot, then none. <code>ota/installed</code> shows the new version, and there is no second reboot.</li>
+        <li>HA metrics: <code>aw</code> stays on the 6 h fit (≈ 225 ms + 1.25 ms per second of gap), and every cycle has a state row.</li>
+        <li>Optional, from the OTBR log: frame lengths for the device's MQTT frames, compared with 09-29. With both ends in the mesh-local prefix, 6LoWPAN can compress both addresses with context 0.</li>
+      </ul></li>
+    <li><span class="tag decide">postponed</span> <strong>Continue the ML-EID ticket:</strong> its outage test (LAN down > 5 min). <em>The README / <code>secrets.yaml.example</code> wording is done.</em> With the fix in, the expectation gets stricter: the withdrawal cannot abort an MQTT connect, because none uses the OMR address any more.</li>
+    <li><span class="tag keep">done</span> <strong>Close out:</strong> add a "Result" section to <a href="fw-0006_ticket_mqtt_broker_ml_eid.html"><code>fw-0006_ticket_mqtt_broker_ml_eid.html</code></a> with the broker lines (its §0), and correct the memory entry (CUSTOM, not DEFAULT).</li>
+  </ol>
+</section>
+
+<section id="done">
+  <h2><span class="n">7</span>Done when</h2>
+  <ul>
+    <li>The broker logs every <code>ESP32_8e2674</code> connect from <code>fd00:db8:1:1:1111:2222:3333:aa02</code> for at least 1 h, with the session resumed and no rollback.</li>
+    <li>The map file shows OpenThread's hook linked in.</li>
+    <li><code>aw</code> is unchanged within the 6 h fit.</li>
+  </ul>
+</section>
+
+<section id="rollback">
+  <h2><span class="n">8</span>Rollback</h2>
+  <ul>
+    <li><strong>Automatic:</strong> an image that never publishes reboots into 48aa99b after 5 unconfirmed cycles.</li>
+    <li><strong>Manual:</strong> <code>git revert</code> the commit, build, and OTA. Or set <code>mqtt_broker_address</code> back to the OMR value commented in <code>secrets.yaml</code>. With the hook, OpenThread then picks the OMR source as before.</li>
+  </ul>
+</section>
+
+<section id="refs">
+  <h2><span class="n">9</span>References</h2>
+  <div class="refs">
+    <div class="ref"><code>esp_openthread_netif_glue.c:88–113</code><span><code>process_thread_address()</code>: the RLOC is skipped, and mesh-local and link-local addresses are added with <code>preferred = 0</code>.</span></div>
+    <div class="ref"><code>esp_openthread_netif_glue.c:177–221</code><span><code>openthread_netif_transmit()</code>: the task-switching lock is already taken per packet on the tcpip thread.</span></div>
+    <div class="ref"><code>esp_openthread_lwip_netif.c:156–186</code><span>The hook: an "ot" netif check, the lock, <code>otIp6SelectSourceAddress()</code>, and a match against lwIP's valid addresses.</span></div>
+    <div class="ref"><code>lwip/src/core/ipv6/ip6.c:285–360</code><span><code>ip6_select_source_address()</code>: the hook is called first, then rules 1, 2, 3 and 8, in that order.</span></div>
+    <div class="ref"><code>lwip/port/hooks/lwip_default_hooks.c:60</code><span>DEFAULT's weak stub that returns NULL.</span></div>
+    <div class="ref"><code>components/lwip/Kconfig:1341</code><span>The <code>LWIP_HOOK_IP6_SELECT_SRC_ADDR</code> choice: NONE (the default), DEFAULT or CUSTOM.</span></div>
+    <div class="ref"><code>openthread/src/core/net/ip6.cpp:1356–1440</code><span><code>Ip6::SelectSourceAddress()</code>: the destination scope is inferred from a full prefix match.</span></div>
+    <div class="ref"><code>openthread/src/core/net/netif.cpp:579–584</code><span>Mesh-local addresses get <code>kRealmLocalScope</code>.</span></div>
+    <div class="ref"><code>esp_netif/lwip/esp_netif_lwip.c:2982</code><span>A non-preferred address is added as <code>IP6_ADDR_DEPRECATED</code>.</span></div>
+    <div class="ref"><code>examples/openthread/ot_cli|ot_br|ot_trel/sdkconfig.defaults</code><span>All three set <code>CONFIG_LWIP_HOOK_IP6_SELECT_SRC_ADDR_CUSTOM=y</code>.</span></div>
+    <div class="ref"><code>logs/2026-09-30__ipv6_addr__uart.log</code><span>End of file: the OTA to 48aa99b and the first connect to the ML-EID.</span></div>
+    <div class="ref"><a href="fw-0006_ticket_mqtt_broker_ml_eid.html"><code>docs/tickets_and_plans/fw-0006_ticket_mqtt_broker_ml_eid.html</code></a><span>The parent ticket: the outage test, the firewall condition and the README wording.</span></div>
+  </div>
+</section>
+
+</div>
+</body>
+</html>

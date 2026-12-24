@@ -10,7 +10,7 @@ power_model.py command line that reproduces its own run.
 
     tools/ha_log_metrics.py --csv metrics_history_2026-08-29__to__2026-09-07.csv --run
 
-Design notes worth knowing before reading the code, all derived in docs/plan_ha_log_metrics.md:
+Design notes worth knowing before reading the code, all derived in docs/tickets_and_plans/tool-0001_ticket_ha_log_metrics.html:
 
 * **Integrate over the window; cadence is an OUTPUT.** Publishes fire on two different triggers --
   a safeguard timer and a dT/dRH threshold -- so the gap distribution is bimodal and its mean is a
@@ -320,7 +320,7 @@ def check_guards(export, window, phases, lp, safeguard, findings_extras):
                 f"({lp.disagreement * 100:+.3f} %)")
     else:
         # Fatal because the LP period is not a detail: through sensor_samples_extra_ua() it is a
-        # ~147 uA term at ss=4. The safeguard-pool fallback docs/plan_ha_log_metrics.md section 4
+        # ~147 uA term at ss=4. The safeguard-pool fallback docs/tickets_and_plans/tool-0001_ticket_ha_log_metrics.html section 4
         # describes is not implemented, so past --force the model runs on its NOMINAL period.
         add("LP period measured", False, True,
             "fewer than two heater_run_count increments (the heater runs once a day); "

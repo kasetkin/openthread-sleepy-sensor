@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RC_SLOW Calibration Upstream</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tickets.css">
+</head>
+<body class="legacy">
+<div class="page">
+<header>
+  <div class="eyebrow">Ticket FW-7 · openthread-sleepy-sensor firmware → ESP-IDF upstream</div>
+  <h1>Take the RC_SLOW warm-calibration fix upstream to ESP-IDF</h1>
+  <p class="lede">With automatic light sleep and the internal RC as RTC_SLOW, ESP-IDF calibrates the slow clock just before each light sleep, while the die is still warm from the active phase. The RC runs about 1541 ppm faster per °C cooler, so every sleep is timed with a period that is too long for a die that then cools. On our XIAO ESP32-C6 the esp_timer ran +692…+832 ppm fast. Our app-level <code>--wrap=rtc_clk_cal</code> fix brought that to about −48 ppm, independent of temperature. The same code is still in ESP-IDF <code>release/v6.0</code>, <code>release/v6.1</code> and <code>master</code>, so every user with this setup is affected. This ticket is about fixing it upstream, so that we can delete our wrap.</p>
+  <div class="fields">
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">ESP-IDF issue #19248 and PR #19250 filed; PR in review, last noted 2026-11-16</span></span></div>
+  </div>
+  <div class="facts">
+    <span class="chip open">OPEN · not started</span>
+    <span class="chip">Created 2026-10-13</span>
+    <span class="chip">Priority: low (our wrap works; this is to drop it and help others)</span>
+    <span class="chip plan">Plan: <a href="fw-0007_plan_upstream_rtc_slow_cal.html">fw-0007_plan_upstream_rtc_slow_cal.html</a></span>
+  </div>
+  <nav class="toc" aria-label="Contents">
+    <a href="#problem">1 · Problem</a>
+    <a href="#evidence">2 · Evidence we have</a>
+    <a href="#upstream">3 · Upstream state, checked 2026-10-13</a>
+    <a href="#ourfix">4 · Our fix and why it can't go upstream as is</a>
+    <a href="#gaps">5 · What's missing for upstream</a>
+    <a href="#done">6 · Done when</a>
+    <a href="#refs">7 · References</a>
+  </nav>
+</header>
+
+<section id="problem">
+  <h2><span class="n">1</span>Problem</h2>
+  <ul>
+    <li><code>sleep_low_power_clock_calibration()</code> in <code>components/esp_hw_support/sleep_modes.c</code> runs on the way into light sleep. It measures the RTC_SLOW period with <code>rtc_clk_cal(CLK_CAL_RTC_SLOW, 10)</code> (every <code>CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_INTERVAL</code> sleeps; ours is 1) and passes it to <code>esp_clk_slowclk_cal_set()</code>.</li>
+    <li>After the wake, the time spent asleep is <code>rtc_ticks × that period</code>, and esp_timer is advanced by it. <code>gettimeofday</code> and the RTC time use the same stored value.</li>
+    <li>At sleep entry the die is warm: CPU, radio and flash have just been running. During the sleep it cools and the RC speeds up, so more RTC ticks pass than the period accounts for. Each sleep is counted as longer than it really was, and the clock runs <strong>fast</strong>.</li>
+    <li>The error grows with how hot the app ran before sleeping: about +721 ppm after 5–20 ms awake and +1575 ppm after 20–100 ms (§2). It is not a fixed offset, so a constant trim can't fix it.</li>
+    <li>This affects every chip that takes this branch with the internal RC as RTC_SLOW. With <code>XTAL32K</code> the nominal frequency is used and there is no calibration. <code>OSC_SLOW</code> is calibrated, but an external oscillator doesn't self-heat. We only measured the ESP32-C6.</li>
+  </ul>
+</section>
+
+<section id="evidence">
+  <h2><span class="n">2</span>Evidence we have (all on one XIAO ESP32-C6, 2026-09-22…24)</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Measurement</th><th>Result</th></tr></thead>
+    <tbody>
+      <tr><td>Clock rate before the fix, against the OTBR host uptime and HA timestamps</td><td class="bad">+692 ±5 ppm (OTBR, 13 anchors); +781…+832 ppm across 4 earlier captures. All with CSL on, about 2.9 light sleeps per second.</td></tr>
+      <tr><td>RC_SLOW tempco, measured on the die</td><td><strong>−1541 ±13 ppm/°C</strong>: 233 status lines, die 19–41 °C, RC swinging 28,744 ppm. It agrees with −1540 ±31 from 163 busy-timeline runs.</td></tr>
+      <tr><td>Warm-up after a wake, CPU busy</td><td>+142 ppm by about 15 ms, +460 by about 65 ms, +2170 by about 0.85 s. A calibration within the first ms after a wake is effectively cold.</td></tr>
+      <tr><td>Bias of ESP-IDF's sleep-entry calibration, by time awake before it</td><td>5–20 ms awake: +721 ppm. 20–100 ms awake: +1575 ppm. Weighted by sleep time that gives about +610…+670, which matches the clock error.</td></tr>
+      <tr><td>After the fix (cold reading at wake, mean of 8)</td><td class="ok">−53.9 ±0.5 ppm over 6.25 h, with a residual against die temperature of +0.07 ±2.40 ppm/°C across 19–41 °C. Final setting: <strong>−48.0 ±0.7 ppm</strong>; e50fa97: −26 ±3 ppm against the router while the RC drifted +2880 ppm.</td></tr>
+      <tr><td>Robustness of the fix</td><td class="ok">133,529 cold readings, 0 rejected. 144,137 sleeps timed cold against 13 by ESP-IDF (the first seconds after boot).</td></tr>
+      <tr><td>Averaging</td><td>One reading has σ ≈ 920 ppm. A moving average preserves the sum of its inputs: over 70 s the accumulated error was 4.372 ms with 1 reading against 4.262 ms with 32. Averaging only reduces short-term jitter, and costs lag on a drifting die (67 ppm at N=32).</td></tr>
+      <tr><td>Practical effect</td><td>CSL idle-supervision delivery went from 0/210 to 91–95 %. CSL has since been dropped (968e712), but any app that uses wall-clock time or scheduled radio windows is affected.</td></tr>
+    </tbody>
+  </table></div>
+  <div class="note warn"><strong>Measured with CSL on, at about 3 wakes per second.</strong> The firmware no longer uses CSL. Its pattern now is a ~1 s poll plus a publish every few minutes, so we don't know today's error with stock ESP-IDF behaviour. The issue needs a fresh on/off measurement first: <code>cfg/rtc_cal_samples=0</code> gives ESP-IDF's behaviour with the same binary.</div>
+</section>
+
+<section id="upstream">
+  <h2><span class="n">3</span>Upstream state, checked 2026-10-13</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>Branch</th><th>Calibration at sleep entry</th><th>Our wrap still applies</th></tr></thead>
+    <tbody>
+      <tr><td><code>v6.0.2</code> (what we build on)</td><td class="bad">yes, <code>sleep_modes.c:794</code></td><td class="ok">yes</td></tr>
+      <tr><td><code>release/v6.0</code> (contains v6.0.3)</td><td class="bad">yes, function identical</td><td class="ok">yes</td></tr>
+      <tr><td><code>release/v6.1</code></td><td class="bad">yes, function identical (<code>:829</code> in v6.1)</td><td class="ok">yes</td></tr>
+      <tr><td><code>master</code> @ ab95e70748 (2026-10-12)</td><td class="bad">yes, function identical (<code>:796-800</code>)</td><td class="ok">yes: <code>rtc_clk_cal</code> is still an external function in <code>port/esp32c6/rtc_time.c:191</code>, and <code>esp_pm_light_sleep_register_cbs</code> is unchanged</td></tr>
+    </tbody>
+  </table></div>
+  <ul>
+    <li>ESP-IDF has no separate dev branch: <code>master</code> is development, and <code>release/vX.Y</code> are maintenance branches.</li>
+    <li>No commit between v6.0.2 and master touches the timing of the RTC_SLOW calibration, or adds temperature compensation for it.</li>
+    <li>The GitHub issue search (rtc_clk_cal / RC_SLOW / light sleep / calibration / drift) found no existing report.</li>
+    <li>Things on master that brush the area, none of which fix it: a PM refactor ("decouple FreeRTOS hooks", "own startup registration"), <code>THREAD_SAFE_CLAIM</code> with <code>PM_EN</code>, and tickless idle in WAITI mode.</li>
+  </ul>
+</section>
+
+<section id="ourfix">
+  <h2><span class="n">4</span>Our fix, and why it can't go upstream as is</h2>
+  <p><code>main/rtc_clock_fix.cpp</code> (with <code>-Wl,--wrap=rtc_clk_cal</code> in <code>main/CMakeLists.txt:28</code>):</p>
+  <ul>
+    <li>A light-sleep exit callback runs <code>rtc_clk_cal(RTC_SLOW, 10)</code> right after any sleep of at least 50 ms. The die is still cold at that point.</li>
+    <li>It keeps a ring of the last 8 readings, rejects any reading more than 20,000 ppm from the mean, and restarts after 8 rejections in a row.</li>
+    <li>The wrap catches the sleep path's <code>(RTC_SLOW, 10)</code> call and returns the mean, so the warm measurement is never taken. Every other caller passes through.</li>
+    <li>Extras: <code>cfg/rtc_cal_samples</code> and <code>cfg/rtc_cal_period_sec</code> from HA, a status task, and die temperature.</li>
+  </ul>
+  <p>Not upstreamable: it is C++, it relies on a link-time wrap that ESP-IDF can't merge, it matches a call by its argument values, and it depends on our HA settings. Upstream, the same idea belongs inside <code>sleep_modes.c</code>, as a few lines of C behind a Kconfig option. See the plan.</p>
+</section>
+
+<section id="gaps">
+  <h2><span class="n">5</span>What's missing for upstream</h2>
+  <ul>
+    <li><strong>Current numbers</strong> on today's firmware, without CSL (see the §2 note).</li>
+    <li><strong>A reproducer Espressif can run</strong> without Thread, MQTT or HA: a bare app with automatic light sleep plus a host script that fits the device clock against the PC's clock.</li>
+    <li><strong>The patch, against master</strong>, tested on at least the C6, with stock master shown failing and patched master passing on the same reproducer.</li>
+    <li><strong>An issue first.</strong> Espressif may prefer to fix it internally, or may know chip-specific reasons to calibrate where they do.</li>
+    <li><strong>The Contributor Agreement</strong>, which their bot prompts for on the first PR.</li>
+  </ul>
+  <div class="note">Nothing private may leave this repo: no addresses, logs, ticket text or <code>secrets.yaml</code> content in the issue, PR or fork. The numbers in §2 are fine to quote.</div>
+</section>
+
+<section id="done">
+  <h2><span class="n">6</span>Done when</h2>
+  <ul>
+    <li><span class="tag decide">open</span> The issue is filed on espressif/esp-idf, with current numbers and the reproducer.</li>
+    <li><span class="tag decide">open</span> A PR is opened (or Espressif fixes it themselves) and merged into master.</li>
+    <li><span class="tag decide">open</span> The fix is in a release we upgrade to. Then <code>rtc_clock_fix.cpp</code>, the wrap and the <code>cfg/rtc_cal_*</code> settings are deleted, and the clock rate is re-measured to confirm.</li>
+  </ul>
+</section>
+
+<section id="refs">
+  <h2><span class="n">7</span>References</h2>
+  <div class="refs">
+    <div class="ref"><a href="fw-0007_plan_upstream_rtc_slow_cal.html"><code>fw-0007_plan_upstream_rtc_slow_cal.html</code></a><span>The plan: patch design, where the code lives, steps.</span></div>
+    <div class="ref"><code>main/rtc_clock_fix.cpp</code>, <code>main/CMakeLists.txt:28</code><span>Our fix and the wrap.</span></div>
+    <div class="ref"><code>logs/2026-09-22__rtc_correction_log_{UART.log,otbr.log,HA.csv}</code><span>First hardware verification of the fix (cb32d87-dirty, 86 min).</span></div>
+    <div class="ref"><code>esp-idf master: components/esp_hw_support/sleep_modes.c</code><span><code>sleep_low_power_clock_calibration()</code> :778-814; the esp_timer advance after wake :1740-1750; <code>s_lightsleep_cnt++</code> :1716.</span></div>
+    <div class="ref"><code>esp-idf master: components/esp_hw_support/port/esp32c6/rtc_time.c:191</code><span><code>rtc_clk_cal()</code>.</span></div>
+    <div class="ref"><code>esp-idf: docs/en/contribute/index.rst</code><span>GitHub PRs, pre-commit hook, style guide, Contributor Agreement, internal merge before GitHub.</span></div>
+  </div>
+</section>
+
+</div>
+</body>
+</html>

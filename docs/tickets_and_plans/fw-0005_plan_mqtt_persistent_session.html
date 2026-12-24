@@ -1,0 +1,543 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MQTT Persistent Session Plan</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tickets.css">
+</head>
+<body class="legacy">
+<div class="page">
+
+<header>
+  <div class="eyebrow">Plan FW-5 · openthread-sleepy-sensor firmware</div>
+  <h1>Persistent MQTT session: subscribe once per boot, not once per wake</h1>
+  <p class="lede">The persistent client keeps one broker session under a fixed client id. It subscribes with a single QoS-1 SUBSCRIBE, and only on the first connect after boot or when the broker has lost the session. HA's command topics move to QoS 1, so a change made while the device sleeps waits in the broker's queue for the next wake. This plan replaces <a href="fw-0003_plan_mqtt_nagle.html"><code>fw-0003_plan_mqtt_nagle.html</code></a> §6 and §8. It checks that plan against the code, esp-mqtt 1.1.0 and Mosquitto 2.1.2. Seven points change (§2).</p>
+  <div class="facts">
+    <span class="chip done">DONE · 2026-09-30 · A 2b5dea2, B 8513d70, C 1ccd7b6 · every bar passed, ticket closed</span>
+    <span class="chip">Written 2026-09-29</span>
+    <span class="chip">Firmware analysed: 28be926</span>
+    <span class="chip">Replaces <a href="fw-0003_plan_mqtt_nagle.html">fw-0003_plan_mqtt_nagle.html</a> §6 and §8</span>
+    <span class="chip">3 commits, 2 OTAs</span>
+    <span class="chip plan">Decided 2026-09-29: client id stays ESP32_xxxxxx; TX-power revert out of scope</span>
+  </div>
+  <nav class="toc" aria-label="Contents">
+    <a href="#summary">1 · Summary</a>
+    <a href="#changes">2 · Changes to the ticket's design</a>
+    <a href="#checked">3 · Checked behaviour</a>
+    <a href="#wakes">4 · What each wake does</a>
+    <a href="#plan">5 · Steps</a>
+    <a href="#verify">6 · Verification</a>
+    <a href="#residual">7 · What stays</a>
+    <a href="#rollback">8 · Rollback</a>
+    <a href="#follow">9 · Follow-ups</a>
+    <a href="#refs">10 · References</a>
+  </nav>
+</header>
+
+<section id="summary">
+  <h2><span class="n">1</span>Summary</h2>
+  <div class="reasons">
+    <div class="reason">
+      <h3>One flag decides the SUBSCRIBE</h3>
+      <p>The flag is <code>s_session_subscribed</code>, RAM only. It starts false at boot, and a CONNACK with <code>session_present = 0</code> clears it. It is set only when this connection's SUBACK came back clean and the state PUBLISH was ACKed. While it is false, the wake subscribes.</p>
+    </div>
+    <div class="reason">
+      <h3>Same client id as today</h3>
+      <p>The persistent client stays <code>ESP32_xxxxxx</code>, esp-mqtt's MAC-derived default, now set explicitly. At 12 characters the CONNECT stays in one radio frame. The OTA client moves to <code>&lt;device_id&gt;-ota</code> and keeps a clean session, so it can never delete the persistent one.</p>
+    </div>
+    <div class="reason">
+      <h3>Three commits, two OTAs</h3>
+      <p>A: QoS 1 in HA discovery. B: the session. C: an empty manifest clears the staging. OTA #1, run by today's firmware, installs A+B. OTA #2 installs C and is run by the new firmware. That makes it the OTA test and the reboot-with-session test.</p>
+    </div>
+  </div>
+  <div class="note"><strong>Session, not connection.</strong> TCP still opens and closes on every wake, and the close burst still leaves lwIP with no PCB, so its 250 ms timer stops between cycles. The broker keeps only a record for the client id: the subscriptions, plus any QoS-1 messages published while the device was away. Nothing travels towards the device between wakes.</div>
+  <div class="note warn"><strong>Out of scope, by decision (2026-09-29):</strong> the TX-power trial/revert machinery. With a persistent session, a revert no longer corrects HA's <em>TX power</em> number (§2, row 5). You will drop or rewrite that feature separately. This plan changes only its comments.</div>
+</section>
+
+<section id="changes">
+  <h2><span class="n">2</span>Changes to the ticket's design</h2>
+  <div class="tablewrap widefirst"><table>
+    <thead><tr><th></th><th>Ticket / Nagle plan</th><th>Found</th><th>Now</th></tr></thead>
+    <tbody>
+      <tr><td class="num">1</td><td>"one <code>subscribe_multiple()</code> call at QoS 1", as a detail</td><td>Today's three subscribes are QoS 0 (<code>mqtt_sender.cpp:1357–1361</code>). Mosquitto delivers each message at the lower of its publish QoS and the subscription's QoS (<code>retain.c:272–279</code>; <code>upgrade_outgoing_qos</code> is off), and queues only QoS ≥ 1 for an offline client.</td><td>QoS 1 is what makes queueing work at all. With QoS-0 subscriptions nothing would be queued, even after commit A.</td></tr>
+      <tr><td class="num">2</td><td>Subscribe if <code>!session_present || !s_subscribed_since_boot</code>; set the flag after a healthy cycle</td><td>Mosquitto creates the session at CONNECT, before any SUBSCRIBE (<code>handle_connect.c:115–118</code>). If a subscribe cycle dies after CONNACK, the next CONNACK says <code>session_present = 1</code> for a session that has no subscriptions. Once the since-boot flag is set, a later session loss followed by such a failure leaves the device unsubscribed until it reboots.</td><td>One flag, <code>s_session_subscribed</code> (§1). A session that exists but was never confirmed is subscribed again.</td></tr>
+      <tr><td class="num">3</td><td>Client id <code>device_id</code>; OTA id <code>device_id + "-ota"</code> in a static string</td><td>The CONNECT is 116 B of IPv6 in the router log. After 6LoWPAN compression it is ~104 B: 28 B IPHC (8 B source IID after the OMR context, 16 B off-mesh destination inline), 20 B TCP and 56 B MQTT. A secured 802.15.4 frame carries 106 B (127 − 21). <code>device_id</code> would add 25 B and split every CONNECT into 2 frames. That is arithmetic: the router log doesn't show frames. esp-mqtt copies the id (<code>mqtt_client.c:350–354</code>), so no static string is needed.</td><td>Decided: keep <code>ESP32_xxxxxx</code>, built explicitly the way esp-mqtt builds it (<code>lib/platform_esp32_idf.c:21–40</code>). OTA client: <code>device_id + "-ota"</code>, clean. Bonus: older firmware connects clean under the same id, so a rollback deletes the session by itself (§8).</td></tr>
+      <tr><td class="num">4</td><td>OTA state: comments only</td><td><code>tools/ota_push.py</code> deletes retained topics with empty QoS-1 publishes: on <code>--clear</code>, and on every re-stage before it publishes the new manifest (<code>clear_stale()</code> keeps only the chunks and the install flag). A persistent session is sent those deletes (MQTT 3.1.1 §3.3.1.3), and queues them while the device sleeps. <code>handle_manifest()</code> then logs an ERROR, <code>manifest missing/invalid</code>, and keeps the stale manifest.</td><td>Commit C: an empty manifest clears <code>s_manifest</code> and logs <code>manifest: cleared</code> at INFO.</td></tr>
+      <tr><td class="num">5</td><td>"the TX-power trial already carries over"</td><td>The trial does. The revert's clean-up doesn't. <code>runtime_config.cpp:69–74</code> and <code>:423–437</code> rely on every wake's subscribe handing the rejected value back, so that <code>apply_pending()</code> echoes the known-good value over it. After this change that happens only on subscribe cycles. So after a revert, HA's <em>TX power</em> number keeps showing the rejected value until the next boot, whose discovery publishes the value in effect. <em>TX power (active)</em> stays correct, and there is no trial/revert loop, because nothing re-delivers the value.</td><td>Out of scope (your decision). Only the comments at <code>:70</code> and <code>:81</code> change.</td></tr>
+      <tr><td class="num">6</td><td>Broker = the add-on template</td><td>Add-on 7.0.0 moved to Mosquitto 2.1.2 (6.5.2 had 2.0.22). The 2.1.2 source behaves the way this design needs (§3). The template is unchanged where it matters.</td><td>Step 0 also records the add-on version.</td></tr>
+      <tr><td class="num">7</td><td>"sleeps-cold per 150 s no higher in windows with a publish" (176)</td><td>The status period went from 150 s to 300 s partway through the 09-27 run (07:08), so per-window counts mix two window lengths. The 176 is not reproducible from the whole log.</td><td>Measure extra cold sleeps per publish above the idle rate instead: 20.5 on 09-27, which matches the close-tail ticket's 20.6. The idle rate is 155.1 per 150 s.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="checked">
+  <h2><span class="n">3</span>Checked behaviour</h2>
+  <p>Each row was read in the source the device and broker actually run: <code>managed_components/espressif__mqtt</code> (1.1.0), and the <code>v2.1.2</code> tag of eclipse-mosquitto.</p>
+  <div class="tablewrap widefirst"><table>
+    <thead><tr><th>Behaviour</th><th>Where</th><th>What it means here</th></tr></thead>
+    <tbody>
+      <tr><td><code>disable_clean_session</code> sets the CONNECT flag</td><td><code>mqtt_client.c:569–574</code></td><td>One config field; the reused handle keeps it across <code>stop()</code>/<code>start()</code>.</td></tr>
+      <tr><td><code>session_present</code> in the CONNECTED event for 3.1.1</td><td><code>mqtt_client.c:2049–2051</code></td><td>Read it in the event handler, before <code>BIT_CONNECTED</code> is set.</td></tr>
+      <tr><td>Outbox emptied on every stop</td><td><code>mqtt_client.c:2186</code></td><td>Nothing is resent on the next connect, so the ACK accounting doesn't change.</td></tr>
+      <tr><td>Inbound QoS 1: data event first, then PUBACK straight to the socket</td><td><code>mqtt_client.c:1685–1726</code></td><td>A delivery the close cuts off before its PUBACK comes again next wake as a DUP. Every handler is idempotent.</td></tr>
+      <tr><td>SUBACK: <code>MQTT_EVENT_SUBSCRIBED</code>, <code>error_type = SUBSCRIBE_FAILED</code> if any code ≥ 0x80</td><td><code>mqtt_client.c:1422–1435</code></td><td>The "SUBACK clean" half of the flag.</td></tr>
+      <tr><td>Zero-length PUBLISH is delivered as an event</td><td><code>deliver_publish()</code>; seen as <code>install flag: cleared</code> in <code>logs/ota-logs-3.txt:338</code></td><td>Why commit C is needed.</td></tr>
+      <tr><td>Session present when clean_start is 0 and one exists</td><td><code>handle_connect.c:115–118</code></td><td>Also true for a session created by a CONNECT whose SUBSCRIBE never arrived (§2, row 2).</td></tr>
+      <tr><td>A clean CONNECT deletes the session</td><td><code>handle_connect.c:107–111</code></td><td>The OTA client needs its own id. Older firmware under the same id cleans up.</td></tr>
+      <tr><td>Queued messages go out right after CONNACK</td><td><code>handle_connect.c:305–315</code></td><td>A change made while asleep arrives before the state PUBACK, so it's in hand by <code>apply_pending()</code>.</td></tr>
+      <tr><td>An identical re-subscribe re-sends the retained set (3.1.1)</td><td><code>handle_subscribe.c:230–236</code></td><td>The boot subscribe refills the RAM-only OTA state even with a session present.</td></tr>
+      <tr><td>A v3.1.1 session with clean_start 0 never expires</td><td><code>handle_connect.c:599–601</code></td><td>Unless <code>persistent_client_expiration</code> is set: step 0 checks.</td></tr>
+      <tr><td>Add-on template</td><td><code>mosquitto.gtpl</code> (add-on 7.1.1)</td><td><code>persistence true</code>, <code>/data/</code>, <code>max_queued_messages 8192</code>. Nothing sets expiry, <code>queue_qos0_messages</code> or <code>max_inflight_messages</code> (default 20). Autosave is every 1800 s, plus on shutdown.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="wakes">
+  <h2><span class="n">4</span>What each wake does after the change</h2>
+  <div class="tablewrap widefirst"><table>
+    <thead><tr><th>Situation</th><th>CONNACK</th><th>Subscribes</th><th>What comes down</th><th>UART</th></tr></thead>
+    <tbody>
+      <tr><td>First boot of the new firmware (OTA #1)</td><td>session 0: today's sessions are clean, so none exists</td><td>yes</td><td>SUBACK, the retained set, then the device's own 12 current-value publishes forwarded back</td><td><code>session new, subscribed</code></td></tr>
+      <tr><td>Normal wake</td><td>1</td><td>no</td><td>the PUBACK</td><td><code>session resumed, no subscribe</code></td></tr>
+      <tr><td>A number changed in HA while asleep</td><td>1</td><td>no</td><td>the queued change right after CONNACK, then the PUBACK; the echo's forwarded copy and its PUBACK before DISCONNECT</td><td><code>… no subscribe</code>, then <code>1 change(s) applied, 1 value(s) echoed</code></td></tr>
+      <tr><td>Install clicked in HA while asleep</td><td>1</td><td>no</td><td>the queued install flag. <code>run_ota_if_due()</code> then connects the OTA client (<code>&lt;device_id&gt;-ota</code>, clean). Its install-flag clear gets queued for the session.</td><td><code>install flag: SET</code>, then the OTA log</td></tr>
+      <tr><td>Device reboot: OTA, crash, LP-stall supervisor</td><td>1</td><td>yes: the flag is false at boot</td><td>the queued messages first, then SUBACK and the retained set</td><td><code>session resumed, subscribed</code></td></tr>
+      <tr><td>Broker lost the session: power cut before autosave, or a clean connect under the id</td><td>0</td><td>yes</td><td>as on first boot</td><td><code>session new, subscribed</code></td></tr>
+      <tr><td>A subscribe cycle failed (no SUBACK, or no state PUBACK)</td><td>1 next wake</td><td>yes: the flag is still false</td><td>the retained set again</td><td><code>session resumed, subscribed</code></td></tr>
+      <tr><td>Rollback to older firmware</td><td colspan="4">It connects clean as <code>ESP32_xxxxxx</code>, which deletes the session. Nothing is left on the broker.</td></tr>
+    </tbody>
+  </table></div>
+  <p class="note">Subscribe cycles cost more uplink than before. The retained set and the device's own forwarded current values now come down at QoS 1, so each one needs a PUBACK: about 13 for the retained set, and about 13 more on a boot cycle, which also publishes the current values. A copy the close cuts off arrives on the next wake and is applied idempotently. Found in the review of commit B; accepted, because it happens once per boot or lost session.</p>
+  <p class="muted">Per-wake cost on a normal wake is the ticket's §4 estimate: ~7–9 frame-fetching polls instead of 19–21, rx ~80–110 ms, aw ~680–730 ms, CONNACK → DISCONNECT ≈ 0.52 s. These are estimates, not measurements.</p>
+</section>
+
+<section id="plan">
+  <h2><span class="n">5</span>Steps</h2>
+  <p class="progress"><span id="progress"></span> · <button class="reset" type="button" id="reset">Reset</button></p>
+  <ol class="steps">
+    <li class="step"><input type="checkbox" id="s0" aria-label="Step 0 done"><div>
+      <label for="s0">Broker check, no code · HA host</label>
+      <ul>
+        <li><code>docker ps --format '{{.Names}}' | grep -i mosquitto</code>, then <code>docker exec &lt;name&gt; grep -nE 'persistence|max_queued|max_inflight|queue_qos0|persistent_client_expiration|autosave|include_dir' /etc/mosquitto/mosquitto.conf</code>. If <code>include_dir</code> is present (customize on), also read the <code>*.conf</code> files in <code>/share/&lt;folder&gt;</code>.</li>
+        <li>Expect <code>persistence true</code> with <code>/data/</code>, and no <code>persistent_client_expiration</code>, <code>queue_qos0_messages</code> or <code>max_inflight_messages</code>. Record the add-on version: Settings → Add-ons → Mosquitto broker.</li>
+        <li><strong>Stop</strong> if persistence is off or an expiry is set. Sessions would then be lost on every broker restart, or after the expiry.</li>
+        <li><strong>Result 2026-09-29: passed.</strong> <code>persistence true</code>, <code>persistence_location /data/</code> and <code>max_queued_messages 8192</code>. There is no expiry, <code>queue_qos0_messages</code>, <code>max_inflight_messages</code>, <code>autosave_interval</code> or <code>include_dir</code>, and <code>/share/mosquitto</code> is empty. The broker runs as <code>mosquitto -c /etc/mosquitto/mosquitto.conf</code>. <code>/data/mosquitto.db</code> is 374 KB, last written 11:41. The add-on is version 7.1.1, which runs Mosquitto 2.1.2, the source checked in §3. Auto update is off, so the broker stays on this version until it is updated by hand.</li>
+      </ul>
+    </div></li>
+
+    <li class="step"><input type="checkbox" id="s1" aria-label="Step 1 done"><div>
+      <label for="s1">Commit A · QoS 1 on HA's command topics · main/mqtt_sender.cpp</label>
+      <ul>
+        <li>Add <code>"qos":1</code> after <code>"retain":true</code> in <code>UPDATE_DISCOVERY_FMT</code> (<code>:224</code>) and in <code>CMD_PART_TAIL</code> (<code>:250</code>). HA then publishes number, switch and Install commands at QoS 1, and subscribes to their state at QoS 1. The payload buffers are sized from the format strings' <code>.size()</code>, so they grow with the edit.</li>
+        <li>Extend the two doc comments above them (<code>:209–214</code>, <code>:230–236</code>): the commands are retained so a subscribe hands them back, and QoS 1 so the broker queues them for a sleeping device.</li>
+        <li>HA picks the new configs up at the next boot's discovery, which is OTA #1's reboot. Nothing the device subscribes to stays stored at QoS 0. That same discovery re-publishes every retained <code>cfg/*</code> value at QoS 1 (<code>mqtt_sender.cpp:880</code>, <code>:1052</code>), the device clears the install flag at QoS 1 (<code>ota_updater.cpp:571</code>), and <code>ota_push.py</code> stages at QoS 1.</li>
+      </ul>
+      <pre>-    "\"retain\":true,"
++    "\"retain\":true,\"qos\":1,"</pre>
+    </div></li>
+
+    <li class="step"><input type="checkbox" id="s2" aria-label="Step 2 done"><div>
+      <label for="s2">Commit B · persistent session for the persistent client · main/mqtt_sender.cpp</label>
+      <ul>
+        <li><strong>Client ids.</strong> Add a file-scope <code>s_client_id</code>, built in <code>mqtt_sender_init()</code>. <code>build_client_config()</code> (<code>:617</code>) gets <code>client_id</code> and <code>persistent_session</code> parameters. <code>start_persistent_client()</code> passes <code>s_client_id, true</code>, and <code>start_client()</code> passes <code>device_id + "-ota", false</code>. Include <code>esp_mac.h</code>. esp-mqtt already calls <code>esp_read_mac(…, ESP_MAC_WIFI_STA)</code> in this build, so that call is known to work on the C6.</li>
+      </ul>
+      <pre>// The persistent client's MQTT client id, which is also the broker's key for its session:
+// esp-mqtt's own default ("ESP32_" + the last three Wi-Fi-station MAC bytes, in its odd case
+// mix -- platform_create_id_string()), built here so an esp-mqtt update can't change it and
+// orphan the session. 12 characters, not device_id's 37: the CONNECT is 116 B of IPv6, ~104 B
+// after 6LoWPAN compression, and just fits one 802.15.4 frame (106 B of payload).
+static std::string s_client_id;
+
+    // in mqtt_sender_init()
+    uint8_t mac[6] = {};
+    esp_read_mac(mac, ESP_MAC_WIFI_STA);
+    s_client_id = std::format("ESP32_{:02x}{:02X}{:02X}", mac[3], mac[4], mac[5]);
+    ESP_LOGI(TAG, "MQTT client ids: %s (persistent session), %s-ota (OTA, clean)",
+             s_client_id.c_str(), s_cfg.device_id.c_str());
+
+    // in build_client_config()
+    // esp-mqtt copies the id (esp_mqtt_set_if_config() strdup()s it), so a temporary is fine.
+    cfg.credentials.client_id = client_id;
+    // Clean session off: the broker keeps this client's subscriptions between wakes and queues
+    // QoS-1 messages for it while we sleep -- see the subscribe block in run_publish_cycle().
+    cfg.session.disable_clean_session = persistent_session;
+
+    // in start_client() (OTA)
+    // Never the persistent client's id: a clean CONNECT under it would delete that session
+    // (MQTT 3.1.1 §3.1.2.4), and the next wake would have to subscribe again.
+    const std::string client_id = s_cfg.device_id + "-ota";</pre>
+      <ul>
+        <li><strong>Connection facts in <code>MqttCtx</code></strong> (<code>:135</code>). Both are set by the event handler and reset in <code>start_persistent_client()</code> next to the event-bit clear (<code>:718</code>). The OTA client's context gets them too, and nothing reads them there.</li>
+      </ul>
+      <pre>    // From this connection's CONNACK: the broker still held a session for our client id.
+    std::atomic&lt;bool&gt;  session_present{false};
+    // A SUBACK arrived on this connection with no failure code.
+    std::atomic&lt;bool&gt;  subscribed{false};
+
+    // mqtt_event_handler()
+    case MQTT_EVENT_CONNECTED:
+        // Before BIT_CONNECTED, so the publish task sees it as soon as it wakes.
+        ctx-&gt;session_present.store(static_cast&lt;esp_mqtt_event_handle_t&gt;(event_data)-&gt;session_present != 0);
+        xEventGroupSetBits(ctx-&gt;eg, BIT_CONNECTED);
+        break;
+    case MQTT_EVENT_SUBSCRIBED:
+        // esp-mqtt flags a SUBACK holding any code &gt;= 0x80 (e.g. an ACL refusal) this way.
+        if (static_cast&lt;esp_mqtt_event_handle_t&gt;(event_data)-&gt;error_handle-&gt;error_type
+                != MQTT_ERROR_TYPE_SUBSCRIBE_FAILED)
+            ctx-&gt;subscribed.store(true);
+        [[fallthrough]];
+    case MQTT_EVENT_UNSUBSCRIBED:
+        // (existing comment and BIT_ACK_EVENT)</pre>
+      <ul>
+        <li><strong>Subscribe only when needed</strong>, replacing <code>:1353–1361</code>, plus the confirmation after the state ACK (<code>:1594–1599</code>):</li>
+      </ul>
+      <pre>// True while the broker's session for our client id holds our subscriptions AND this boot has
+// had the retained set they bring. RAM only, on purpose: a reboot empties the OTA manifest/install
+// state, and only a subscribe makes the broker re-send it.
+static bool s_session_subscribed = false;
+
+            // A resumed session still holds our subscriptions, and the broker delivers any QoS-1
+            // change made while we slept right after CONNACK -- so a normal wake sends no SUBSCRIBE
+            // and gets no retained set back, which also leaves Nagle nothing to hold. QoS 1, or
+            // nothing is queued: the broker sends each message at min(publish, subscription) QoS
+            // and queues only QoS &gt;= 1 for an offline client.
+            if (!ctx.session_present.load())
+                s_session_subscribed = false;
+            const bool subscribe = !s_session_subscribed;
+            if (subscribe) {
+                const esp_mqtt_topic_t topics[] = {
+                    {ota_topic_manifest(), 1},
+                    {ota_topic_install(), 1},
+                    {runtime_config_topic_wildcard(), 1},
+                };
+                esp_mqtt_client_subscribe_multiple(client, topics, static_cast&lt;int&gt;(std::size(topics)));
+            }
+            // INFO for hardware verification; demote to DEBUG once verified.
+            ESP_LOGI(TAG, "session %s, %s", ctx.session_present.load() ? "resumed" : "new",
+                     subscribe ? "subscribed" : "no subscribe");
+
+                    // (after "if (ok) s_discovery_sent_mask.fetch_or(discoveryNeed);")
+                    // The state PUBACK follows the SUBACK and the retained set on the same stream,
+                    // so an ACKed state message means both arrived. Anything less subscribes again
+                    // next wake, even if its CONNACK reports a session: the broker creates one at
+                    // CONNECT, so a SUBSCRIBE that died with this connection leaves it empty.
+                    if (ok &amp;&amp; subscribe &amp;&amp; ctx.subscribed.load())
+                        s_session_subscribed = true;</pre>
+      <ul>
+        <li>Only a data-carrying cycle can confirm. The persistent client runs a value-less cycle only when an OTA stopped being due during the cycle, because an OTA-due cycle with no values skips it (<code>:1335</code>). Such a cycle simply subscribes again next wake.</li>
+        <li><strong>Comments that assume a subscribe on every wake</strong> (wording only): <code>mqtt_sender.cpp:576–579</code> (inbound traffic now also means queued changes), <code>:644–646</code> (the RX buffer holds one SUBACK now, not 3), <code>:915–916</code>, <code>ota_updater.h:26</code>, <code>:71–72</code> (seen since boot, not this cycle), <code>runtime_config.h:14</code>, <code>:42–43</code>, and <code>runtime_config.cpp:70</code> and <code>:80–83</code>. At <code>:70</code>, say that only a subscribe cycle hands a rejected value back, so after a revert HA shows it until the next boot's discovery. This is the accepted gap from §2, row 5.</li>
+        <li>No change to the ACK accounting, the drain or the close burst: <code>MQTT_EVENT_PUBLISHED</code> counts only our own PUBACKs, and inbound PUBACKs never enter the outbox.</li>
+      </ul>
+    </div></li>
+
+    <li class="step"><input type="checkbox" id="s3" aria-label="Step 3 done"><div>
+      <label for="s3">Commit C · an empty manifest clears the staging · main/ota_updater.cpp</label>
+      <ul>
+        <li>At the top of <code>handle_manifest()</code> (<code>:174</code>). The install flag already handles its empty message (<code>:318–322</code>).</li>
+      </ul>
+      <pre>    if (total == 0) {
+        // ota_push.py deletes the retained manifest with an empty message (--clear, and before
+        // every re-stage), which the persistent session delivers like any other: the staged
+        // image is gone, so forget it instead of offering it until the next reboot.
+        xSemaphoreTake(s_mutex, portMAX_DELAY);
+        s_manifest = Manifest{};
+        xSemaphoreGive(s_mutex);
+        ESP_LOGI(TAG, "manifest: cleared");
+        return;
+    }</pre>
+      <ul>
+        <li>A partial download is untouched. The next staging's <code>sameImage()</code> check already discards it if the image differs (<code>:384–387</code>).</li>
+      </ul>
+    </div></li>
+
+    <li class="step"><input type="checkbox" id="s4" aria-label="Step 4 done"><div>
+      <label for="s4">Build, OTA #1 (installs A+B), first look</label>
+      <ul>
+        <li>Build A+B with <code>python3 $IDF_PATH/tools/idf.py build</code>. Commit A and B separately as soon as the build is going onto the device. Leave C uncommitted or unwritten for now.</li>
+        <li>Before staging, check that the retained install flag is clear and nothing else is staged (<code>project_ota_fail_csl_analysis.md</code>). Start the OTBR log at INFO, and capture UART if USB is free. If USB drops out during light sleep, ask for a capture rather than retrying.</li>
+        <li><code>tools/ota_push.py build/openthread-sleepy-sensor.bin --device &lt;device_id&gt;</code>, then Install in HA. Today's firmware runs this OTA, with clean sessions.</li>
+        <li><strong>Done 2026-09-29:</strong> A is <code>2b5dea2</code>, B is <code>8513d70</code>, both reviewed and built with no warnings (68,976 B of the app partition left). The image was staged at 07:16 UTC. At the user's request the install flag was set with <code>ota_push.py … --install</code> at 07:23:37 UTC instead of the HA click; the battery was at 38.6 %, above the 30 % gate, so no <code>--force</code>. No UART during the runs (user), so the broker log is the witness, see §6.</li>
+        <li>Broker log, before: today's firmware connects as <code>ESP32_8e2674 (p4, c1, k0, …)</code> and sends three QoS-0 SUBSCRIBEs on every wake (07:23:09). Expected after: <code>c0</code> on every wake, and one burst of three <code>ESP32_8e2674 1 …</code> subscribe lines on the first wake only.</li>
+        <li><strong>Result 2026-09-29, from the broker log:</strong>
+          <ul>
+            <li><strong>Download:</strong> today's firmware downloaded the image from 07:28:12 to 07:36:58 UTC, with two connection drops (chunks 26 and 129), each resumed on the next wake. It then cleared the install flag and rebooted.</li>
+            <li><strong>First wake, 07:37:22:</strong> <code>ESP32_8e2674 (p4, c0, k0)</code>, then one SUBSCRIBE of all three filters at QoS 1 (three log lines within 5 ms), and <code>ota/installed = 8513d70</code>. HA re-subscribed to the device's command and state topics at QoS 1, so commit A's discovery change is live.</li>
+            <li><strong>The next five wakes, 07:40–07:52:</strong> all <code>c0</code>, none subscribed, so each CONNACK reported the session.</li>
+            <li><strong>HA metrics:</strong> steady-state <code>aw</code> 419–480 ms, <code>rx</code> 72–86 ms and <code>rt</code> ≈ 37 ms, against 853 / 237 / 64 ms before. The first two wakes after the boot cost more (<code>aw</code> 2843 and 713 ms): the boot's subscribe and discovery, then the queued copies the close had cut off.</li>
+            <li><strong><code>disconnected: session taken over</code></strong> is logged at every wake for the previous wake's port. That is benign: Mosquitto 2.1.2 calls <code>do_disconnect(found_context, MOSQ_ERR_SESSION_TAKEN_OVER)</code> on the stored session context even when it is no longer connected (<code>handle_connect.c</code>, the same branch that sets <code>connect_ack |= 0x01</code>).</li>
+            <li><strong>The first wake's takeover was a real stale connection:</strong> the old OTA client's socket (opened 07:33:20, <code>c1</code>) never logged a disconnect before the reboot.</li>
+          </ul></li>
+        <li>Expected on boot: <code>MQTT client ids: ESP32_xxxxxx (persistent session), …-ota (OTA, clean)</code>. First publish: <code>session new, subscribed</code>. From the second: <code>session resumed, no subscribe</code>. In the Mosquitto log, the new client line for <code>ESP32_xxxxxx</code> shows <code>c0</code> (clean session off). Watch ~30 min, then go on.</li>
+      </ul>
+    </div></li>
+
+    <li class="step"><input type="checkbox" id="s5" aria-label="Step 5 done"><div>
+      <label for="s5">Commit C, OTA #2 (run by the new firmware), capture ≥ 6 h</label>
+      <ul>
+        <li>Build and commit C, stage it with <code>ota_push.py</code>, and click Install in HA while the device sleeps. The re-stage deletes the old manifest first. A+B logs <code>manifest missing/invalid</code> once for that, which is the case C fixes.</li>
+        <li>This is functional test 2: the install flag arrives from the queue, and the download runs on <code>&lt;device_id&gt;-ota</code>. It is also test 4: after the reboot the log says <code>session resumed, subscribed</code>, and the retained set arrives.</li>
+        <li>C is <code>1ccd7b6</code>, reviewed and built (68,752 B left); its image is saved for this step.</li>
+        <li><strong>Result 2026-09-29 (OTA #2):</strong>
+          <ul>
+            <li><strong>Staging and install:</strong> staged at 07:55 UTC; the re-stage's empty manifest and the new one reached the 07:56 wake from the queue, costing it <code>aw</code> 723 ms. HA's Install click (QoS 1) was published at 08:13:36.9 while the device slept, and was delivered right after CONNACK on the 08:13:37 wake, which sent no SUBSCRIBE.</li>
+            <li><strong>Download:</strong> ran from 08:13:39 as <code>&lt;device_id&gt;-ota (p4, c1)</code>, with 5 drops (chunks 33, 78, 94, 138, 207; each <code>connection closed by client</code>, back in ≈ 6 s over 6 connections), and reported <code>success</code> at 08:22:11. OTA #1, run by the old firmware, had 2 drops. <strong>All 7 are the router</strong> (log analysis, §6): in OTA #2 its radio stopped transmitting while it went on logging the device's polls, then <code>radio tx timeout</code> → <code>RCP failure detected</code> → <code>Extended Reset info: 0x401 (HV)</code> 5.1–5.35 s after its last frame. The device's FIN came 1.1 s after that last frame. In OTA #1, each drop followed a 1.2–2.5 s stall of the whole OTBR agent ending in <code>Settings: Saved NetworkInfo</code>, then the same RCP reset. Radio health was otherwise equal (NoAck 10.6 vs 11.2 per 1000 polls).</li>
+            <li><strong>Test 2 passed.</strong> 14 more non-retained <code>install</code> publishes followed between 08:13:38 and 08:14:43 (Install tapped again in HA while the download ran); they were queued for the session, with the device's empty clear behind them.</li>
+            <li><strong>Test 4 passed.</strong> The first wake after the reboot, 08:22:35, took over the stored session (<code>c0</code>), subscribed once, and reported <code>ota/installed = 1ccd7b6</code>. That boot cycle cost <code>aw</code> 3622 ms, against 2843 ms after OTA #1; it also carried the queued install messages.</li>
+            <li><strong>Later wakes:</strong> every wake since is <code>c0</code> with no SUBSCRIBE. Across 11 steady wakes of the new firmware, the medians are <code>rt</code> 36.9 / <code>rx</code> 78.2 / <code>aw</code> 454.5 ms. No broker warnings or errors.</li>
+            <li><strong>The OTA client's last socket</strong> (08:21:06) logged no disconnect, as expected from OTA #1 (§7). It closed by itself at 08:40:00: the <code>--clear</code> made the broker write to it, and the device, which no longer had that connection, rejected it on its next wake. So a leftover socket lasts only until the broker next writes to it.</li>
+          </ul></li>
+        <li><strong>Commit C check, 2026-09-29.</strong> The planned check (clear, then set the install flag) couldn't discriminate: the manifest in RAM was <code>1ccd7b6</code>, the running version, so nothing would start with or without C. Run instead, timed to the device's wakes by the broker log (four QoS-1 messages, one per wake, each arriving from the queue):
+          <ol>
+            <li>Fake retained manifest <code>{"version": "cleartest", "size": 8192, "sha256": "0…0", "chunk_size": 8192}</code>, which is valid and differs from the running image, with no chunks (08:59:09; delivered 09:00:42).</li>
+            <li><code>ota_push.py --clear</code> (09:01:09; delivered 09:05:37).</li>
+            <li>Install flag (09:05:59; delivered 09:09:53, and one more wake at 09:14:47).</li>
+            <li>Install flag cleared (09:15:20).</li>
+          </ol>
+          <strong>Passed:</strong> no <code>&lt;device_id&gt;-ota</code> connect and nothing on <code>ota/status</code> after the install flag. Without C the device would still have held <code>cleartest</code>, and the flag would have started a download. Caveat: without UART, the fake manifest's acceptance is inferred (same JSON shape as <code>ota_push.py</code>'s, every field within the parser's limits), not seen. Each wake that took one queued message cost <code>aw</code> 562–653 ms, against ≈ 450 ms for a wake with nothing queued.</li>
+        <li>Then <code>ota_push.py --device &lt;device_id&gt; --clear</code>. The next wake must log <code>manifest: cleared</code>, from the queue. Without UART this line can't be seen, so check it by its effect: after that wake, set the install flag alone (a retained QoS-1 <code>install</code> on <code>&lt;device_id&gt;/ota/install</code>). With C, nothing starts: no <code>&lt;device_id&gt;-ota</code> connect in the broker log and nothing on <code>ota/status</code>. Without C, the device would still hold the old manifest and try to download it. Then clear the flag again with an empty retained message.</li>
+        <li>Run tests 1 and 3 (§6) during the capture. Keep the OTBR log for ≥ 6 h after OTA #2, and export HA history for the same window.</li>
+      </ul>
+    </div></li>
+  </ol>
+</section>
+
+<section id="verify">
+  <h2><span class="n">6</span>Verification</h2>
+  <p>"Today" is <code>logs/2026-09-27__mqtt_tail_close__*</code> (firmware 30459c4), re-measured with the snippets below. Each snippet reproduces the ticket's numbers on those logs. Run them on the window after OTA #2.</p>
+  <p class="note"><strong>No UART during the update and test runs (user, 2026-09-29).</strong> The user takes a UART capture later, and the UART rows below are checked on that capture. During the runs the broker log is the session's witness. The user set the Mosquitto add-on to <code>log_dest: topic</code> and <code>log_type: error, warning, notice, information, subscribe, unsubscribe</code>, so <code>$SYS/broker/log/#</code> carries one <code>N … New client connected … as ESP32_8e2674 (p4, c0, k0, …)</code> line per wake and one <code>M/subscribe … ESP32_8e2674 1 &lt;filter&gt;</code> line per SUBSCRIBE filter. DEBUG lines (CONNACK, PUBLISH) never go to the topic, so the session-present flag itself isn't visible. A read-only paho watcher, using the secrets.yaml login, logs these lines together with the device's <code>state</code>, <code>ota/#</code> and <code>cfg/#</code> traffic.</p>
+  <div class="tablewrap widefirst"><table>
+    <thead><tr><th>Check</th><th>Today</th><th>Pass</th></tr></thead>
+    <tbody>
+      <tr><td>Broker log: connect flags and subscribe bursts of <code>ESP32_8e2674</code></td><td><code>c1</code> and three QoS-0 SUBSCRIBEs on every wake</td><td class="ok">every connect <code>c0</code>; a burst of three QoS-1 filters only after a boot or a lost session</td></tr>
+      <tr><td>UART: <code>grep -oE 'session (new|resumed), (subscribed|no subscribe)' uart.log | sort | uniq -c</code></td><td>—</td><td class="ok"><code>subscribed</code> only on a boot's first publish and after a lost session or a failed subscribe cycle</td></tr>
+      <tr><td>UART: <code>sent</code> → <code>close:</code>, minus drain/stop/tail</td><td>median 0.929 s; 123 of 304 above 1.2 s</td><td class="ok">median ≤ 0.6 s on <code>no subscribe</code> cycles</td></tr>
+      <tr><td>UART: extra cold sleeps per publish, over the idle rate</td><td>20.5 per publish; idle 155.1 per 150 s</td><td class="ok">not higher; idle unchanged</td></tr>
+      <tr><td>OTBR: frame-fetching polls per session</td><td>median 21 (142 sessions)</td><td class="ok">≤ 11 on sessions without a big downlink</td></tr>
+      <tr><td>OTBR: sessions with a ≥ 896 B downlink</td><td>142 of 142</td><td class="ok">only the subscribe cycles: the same count as the broker log's subscribe bursts</td></tr>
+      <tr><td>Every close, checked per connection (the device's TCP port)</td><td>passes</td><td class="ok">passes on every close</td></tr>
+      <tr><td>HA medians, ≥ 6 h: rx / aw / rt</td><td>236.7 / 853.3 / 64.3 ms (whole run; by variant 241.5 / 860.9 / 64.6 and 219.7 / 835.1 / 62.1)</td><td class="ok">rx ≤ 150, aw ≤ 790, rt ≤ 64.3</td></tr>
+    </tbody>
+  </table></div>
+
+  <p class="note"><strong>Compare HA medians by wake type.</strong> On the new firmware (35 wakes, 08:32–10:31 UTC), wakes forced by the 300 s maximum publish gap cost <code>aw</code> ≈ 580–620 ms and <code>rx</code> 85–100 ms, while wakes triggered by a value change, 1.3–2.5 min apart, cost ≈ 310–450 ms and 63–85 ms. Radio time barely differs. <strong>Correction, from the log analysis:</strong> it is not a cost of the gap wake itself. <code>aw</code> is linear in the time since the previous reading, 232.0 + 1.214 ms/s (SE 0.029, residual SD 13 ms), and adding a gap-wake step gives +10 ± 11 ms. The old firmware is also linear: 552.0 + 1.023 ms/s, with a step of +6 ± 26 ms. The slope is idle HP-awake time between wakes, which <code>aw</code> accumulates. So compare at equal gaps, or by the intercept, which is the per-wake constant: <strong>≈ 232 ms new vs ≈ 552 ms old</strong>. The weather sets the gap mix, so a whole-window median moves with it. Unsplit medians so far: <code>rt</code> 38 / <code>rx</code> 83 / <code>aw</code> 523 ms.</p>
+  <h3>Log analysis 2026-09-29 (sub-agent, spot-checked)</h3>
+  <p>Inputs: <code>logs/2026-09-29__mqtt_persistent_session__{HA.csv,otbr.log}</code> and the broker watcher log. The OTBR stamps are OpenThread uptime: <strong>UTC = OTBR − 11:48:30.44 ± 0.05 s</strong>, fixed from 59 state PUBLISH uplinks against HA and from 68/68 port-matched CONNECTs, and confirmed by the two post-OTA Child Update Requests. RLOC16 stayed 0x2401 with no re-attach. Sessions are split by the device's TCP source port. The §6 OTBR snippet merges the OTA connections and both firmwares here. The OTBR baseline is 05:13–07:13 UTC (25 sessions); the new window is 08:22–10:55 (43 sessions, 2.5 h).</p>
+  <div class="tablewrap widefirst"><table>
+    <thead><tr><th>Check</th><th>Old 30459c4</th><th>New 1ccd7b6</th><th>Bar</th></tr></thead>
+    <tbody>
+      <tr><td>Frame-fetching polls per normal session, median (range)</td><td>21 (19–22)</td><td>8 (6–9), 32 sessions</td><td class="ok">≤ 11: pass</td></tr>
+      <tr><td>Downlink per normal session</td><td><code>64 60 64 60 65 60 901 60 …</code>, 1454 B median</td><td><code>64 60 64 64 60 60</code>, 372 B median</td><td class="ok">no ≥ 896 B off subscribe sessions: pass, 0 of 41</td></tr>
+      <tr><td>SUBSCRIBE uplink</td><td>117 B + a 370/372 B burst, every session</td><td>one 216 B, only at the boots (07:37:23, 08:22:35) and the forced loss (10:42:27)</td><td class="ok">pass</td></tr>
+      <tr><td>Big-downlink sessions = subscribe bursts</td><td>—</td><td>1 vs 2: the 08:22 boot's retained set came as 859 + 859 + 661 B, after 15 queued install messages and around an RCP reset</td><td>proxy fails; key on the 216 B uplink instead</td></tr>
+      <tr><td><code>otbr_close_tail.py</code></td><td>25/25 pass</td><td>41/41, plus the 2 subscribe sessions checked per port: 43/43 (FIN +0.024…+0.033, last-in ≤ +0.085 s, 0 retx/dup)</td><td class="ok">pass</td></tr>
+      <tr><td>HA, steady wakes, median rt / rx / aw</td><td>65.2 / 238.1 / 854.7 ms (145 cycles, night)</td><td><strong>36.9 / 80.6 / 455.2 ms</strong> (30 messages; every one clears every bar; max 48 / 100 / 605)</td><td class="ok">≤ 64.3 / 150 / 790: pass</td></tr>
+      <tr><td>Same wake type: gap wakes (~300 s)</td><td>65.2 / 238.9 / 856.3</td><td>38.4 / 87.9 / 592.2</td><td>−41 % / −63 % / −31 %</td></tr>
+    </tbody>
+  </table></div>
+  <ul>
+    <li><strong>Attribution:</strong> rt/rx/aw are read right after CONNACK (<code>mqtt_sender.cpp:1415–1426</code>), so a queued delivery is charged to the <em>next</em> message: +102 ms aw after each cfg change, +295 ms after the re-subscribe wake.</li>
+    <li><strong>The 08:40:01 outlier</strong> (aw 740 / rx 274) is the stale OTA socket. <code>--clear</code> made the broker write chunk deletes to it. The frames waited in the router's indirect queue until the device's next poll, and five stale segments (115–995 B) came down before CONNACK, each answered by an RST: +296 ms aw. This repeats once after every OTA, on the first <code>--clear</code> or re-stage, while the follow-up in §9 is open.</li>
+    <li><strong>RCP resets:</strong> 9 × <code>0x401 (HV)</code> in 5.7 h, all under heavy downlink to the child: 3 in OTA #1, 5 in OTA #2, and 1 inside the 08:22 boot subscribe session, which survived it. The latter, plus the 15 queued install messages, explain that boot's aw of 3622 ms against 2843 after OTA #1.</li>
+    <li><strong><code>otbr_close_tail.py</code> gaps:</strong> it misses closes whose DISCONNECT is coalesced with PUBACKs into a 66/110 B segment (the subscribe sessions), and it doesn't filter by port. That produced 4 artefact failures, where the next OTA connection fell inside its window.</li>
+    <li><strong>Still open:</strong> the ≥ 6 h window, for medians fit to report (only 12 gap wakes so far; the baseline is mostly night) and for the rates of rare events; the failed-subscribe path, never exercised; and the UART bars.</li>
+  </ul>
+  <h3>6 h window, 2026-09-29 11:00 → 17:01 UTC (sub-agent, spot-checked)</h3>
+  <p>Inputs: <code>logs/2026-09-29__mqtt_persistent_session_6h__{HA.csv,otbr.log}</code> and the watcher. The OTBR piece covers only 10:55 → 14:21; the second piece wasn't saved in time. OTBR stamps gain a <code>1d.</code> prefix past 24 h of uptime. The offset held: OTBR − UTC = 11:48:30.596 − 17.7 ms/h × t, a drift of −4.9 ppm. The whole window was undisturbed: no test, reboot, broker restart or cfg/ota publish.</p>
+  <div class="tablewrap widefirst"><table>
+    <thead><tr><th>Check</th><th>Old 30459c4</th><th>6 h, 1ccd7b6</th><th>Bar</th></tr></thead>
+    <tbody>
+      <tr><td>Session (watcher, 110 wakes)</td><td>c1, 3 SUBSCRIBEs every wake</td><td>110/110 <code>c0</code>, each a resumed session; 0 SUBSCRIBE; 0 <code>-ota</code>; boot count 305 throughout</td><td class="ok">pass</td></tr>
+      <tr><td>Frame-fetching polls per session (70 OTBR sessions)</td><td>21 (19–22)</td><td>8 (6–9); session-only 6 (6–8)</td><td class="ok">≤ 11: pass</td></tr>
+      <tr><td>Downlink ≥ 896 B / downlink bytes / SUBSCRIBE uplinks</td><td>25/25 / 1454 B / 117 + 370 B</td><td>0/70 / 372 B (372–496) / none</td><td class="ok">pass</td></tr>
+      <tr><td>Close tails, per port</td><td>25/25</td><td>69/70. The one exception is a broker PUBACK the router delivered twice, which the device dup-ACKed (11:55:40), not a device retransmission.</td><td class="ok">pass on substance</td></tr>
+      <tr><td>HA gap wakes (~290 s), median rt / rx / aw</td><td>65.2 / 238.9 / 856.3 ms (125)</td><td><strong>39.0 / 87.8 / 583.9 ms (51)</strong>. aw CI 582.4–589.7; halves 583.7 / 584.0; hourly 573.9–588.3.</td><td class="ok">≤ 64.3 / 150 / 790: pass</td></tr>
+      <tr><td>HA, all 107 wakes</td><td>65.2 / 238.1 / 854.7 ms</td><td>37.8 / 80.6 / 562.6 ms; max 47.0 / 104.5 / 635.7</td><td class="ok">every wake passes</td></tr>
+      <tr><td>Fit y = a + b·gap</td><td>aw 552.0 + 1.023/s; rx 269.2 − 0.103/s; rt 60.9 + 0.013/s</td><td>aw <strong>224.5 + 1.249/s</strong> (SD 12); rx 63.2 + 0.082/s; rt 33.0 + 0.020/s; gap-wake step −8 ± 4 ms</td><td>at a 293 s gap: −26 / −152 / −261 ms (aw −31 %)</td></tr>
+    </tbody>
+  </table></div>
+  <ul>
+    <li><strong>Report the gap-wake medians and the fit.</strong> An unsplit median follows the weather's wake mix: hourly unsplit aw ran from 319 to 588 ms, and 11 change wakes came only 38–39 s apart while the temperature rose.</li>
+    <li><strong>Rare events in normal operation:</strong>
+      <ul>
+        <li><strong>RCP resets:</strong> one <code>Wait for response timeout</code> → 0x401 reset in 3.35 h of OTBR (12:33:28; a 2 s stall inside a session, which completed). That makes 2 in 5.9 h of normal operation on 1ccd7b6.</li>
+        <li><strong>Radio errors:</strong> no tx timeout, NoAck or indirect-tx failure to the child.</li>
+        <li><strong>Duplicates:</strong> one duplicate frame from the child (11:40:47, matching the only tx retry), and one broker PUBACK delivered twice (11:55:40).</li>
+        <li><strong>Counters:</strong> CCA failures 3 in 110 wakes.</li>
+      </ul></li>
+    <li><strong>Side note, not this ticket:</strong> the gap-wake interval is 289–292 s now, against 298.5 s at night on the old firmware, so the LP period is ≈ 19.3 s against 19.9 s. That's the RC_SLOW clock in the daytime heat.</li>
+    <li><strong><code>tools/otbr_close_tail.py</code> can't be the witness as it stands.</strong> Its stamp regex (<code>:23</code>, <code>:25</code>) drops every <code>1d.</code> line, so it saw 42 of 71 closes. It is port-blind, which gave 15 false failures on wakes under 75 s apart, and it misses DISCONNECTs coalesced with PUBACKs. The per-port re-check above is the result that counts. The tool was removed on 2026-09-29 (§9).</li>
+  </ul>
+  <h3>UART: window length and cold sleeps</h3>
+  <p class="note"><strong>UART (overnight capture, 9.5 h from a power-on at 18:34 UTC; checked independently):</strong> 132 × <code>session resumed, no subscribe</code> and exactly 1 × <code>session resumed, subscribed</code>, on the first publish after power-on, so the broker's session survived the device's power cycle. Sent → close, net of drain, stop and tail: median <strong>0.505 s</strong> (0.929 s before), and 130 of 131 normal cycles are within 0.6 s; the exception is the post-boot discovery wake. Extra cold sleeps per publish: <strong>14.9 ± 0.4</strong> (20.5 before), with the idle rate unchanged at 155.1 per 150 s. No <code>(cap)</code> lines. Least squares over all status windows (cold = r·dt + e·publishes) replaces the plan method's single publish-free window; the same fit gives 20.7 on 09-27. The night's router and HA results match the 6 h window: gap wakes 39.1 / 89.3 / 601.5 ms, fit aw = 228.8 + 1.230 ms/s.</p>
+  <pre>python3 - uart.log &lt;&lt;'EOF'
+import re, sys, statistics as st
+from datetime import datetime
+W = re.compile(r"^[IWE] \((\d\d:\d\d:\d\d\.\d+)\) mqtt-sender: (sent |close: drain (\d+) ms, stop (\d+) ms, tail (\d+) ms)")
+S = re.compile(r"^[IWE] \((\d\d:\d\d:\d\d\.\d+)\) (?:rtc-fix: status: .*?\| (\d+) sleeps cold|mqtt-sender: sent )")
+ts = lambda s: datetime.strptime(s, "%H:%M:%S.%f")
+sent, gaps, wins, prev, pubs = None, [], [], None, 0
+for line in open(sys.argv[1], errors="replace"):
+    if m := W.match(line):
+        if m[2] == "sent ": sent = ts(m[1])
+        elif sent is not None:
+            gaps.append((ts(m[1]) - sent).total_seconds() - (int(m[3]) + int(m[4]) + int(m[5])) / 1000)
+            sent = None
+    if m := S.match(line):
+        if m[2] is None: pubs += 1; continue
+        t = ts(m[1])
+        if prev is not None and 100 &lt; (t - prev).total_seconds() &lt; 400:  # skips boots and gaps
+            wins.append(((t - prev).total_seconds(), int(m[2]), pubs))
+        prev, pubs = t, 0
+print(f"{len(gaps)} closes: sent -&gt; close minus drain/stop/tail, median {st.median(gaps):.3f} s, "
+      f"{sum(g &lt;= 0.6 for g in gaps)} at or under 0.6 s, {sum(g &gt; 1.2 for g in gaps)} over 1.2 s")
+idle = st.median(n / dt for dt, n, p in wins if p == 0)
+extra = [(n - idle * dt) / p for dt, n, p in wins if p &gt; 0]
+print(f"cold sleeps: idle {idle * 150:.1f} per 150 s, {st.median(extra):.1f} extra per publish (n={len(extra)})")
+EOF</pre>
+  <p class="muted">The window median mixes in the subscribe cycles. There are only a few, so it's close enough. For a strict split, pair each gap with the <code>session …</code> line before it.</p>
+
+  <h3>OTBR: frames per session</h3>
+  <pre>python3 - otbr.log 0x2401 &lt;&lt;'EOF'
+import re, sys, statistics as st
+from datetime import datetime
+CHILD = sys.argv[2]  # the child's RLOC16: the "to:0x…" of any TCP message sent to the device
+R = re.compile(r"^(\S+) .*?(?:Rx data poll, src:" + CHILD + r", qed_msgs:(\d+)|(Received|Prepping indir tx) IPv6 TCP msg, len:(\d+).*?(?:from|to):" + CHILD + ")")
+sess, last_up = [], None
+for line in open(sys.argv[1], errors="replace"):
+    m = R.match(line)
+    if not m: continue
+    t = datetime.strptime(m[1], "%H:%M:%S.%f")
+    if m[3] == "Received":  # a session starts at the first uplink after &gt;5 s without one (the SYN)
+        if last_up is None or abs((t - last_up).total_seconds()) &gt; 5:
+            sess.append({"polls": 0, "down": []})
+        last_up = t
+    elif not sess: continue
+    elif m[2] is not None: sess[-1]["polls"] += int(m[2]) &gt; 0
+    else: sess[-1]["down"].append(int(m[4]))
+big = [s for s in sess if max(s["down"], default=0) &gt;= 896]
+normal = [s for s in sess if s not in big]
+print(f"sessions {len(sess)}: {len(big)} with a &gt;= 896 B downlink (subscribe cycles), {len(normal)} without")
+for name, group in (("with", big), ("without", normal)):
+    if group: print(f"  {name}: median frame-fetching polls {st.median(s['polls'] for s in group)}")
+for s in sess[-5:]: print(" ", s["polls"], *s["down"])
+EOF</pre>
+  <p class="muted">A normal session should read about <span class="seq">64 60 64 [60] 64 60 60</span>. The PUBACK is the second 64. Also expect no SUBSCRIBE uplink on normal sessions. On subscribe cycles it is one ≈216 B packet now, instead of today's 117 B plus a 354 B burst.</p>
+
+  <h3>HA: medians</h3>
+  <pre>python3 - history.csv 2026-10-01T12:00 &lt;&lt;'EOF'
+import csv, sys, statistics as st
+since = sys.argv[2] if len(sys.argv) &gt; 2 else ""  # ISO UTC: start of the window after OTA #2
+vals = {}
+for r in csv.DictReader(open(sys.argv[1])):
+    if r["last_changed"] &lt; since: continue
+    for key in ("radio_rx_time", "hp_awake_time", "radio_tx_time"):
+        if r["entity_id"].endswith(key):
+            try: vals.setdefault(key, []).append(float(r["state"]))
+            except ValueError: pass
+for k, v in vals.items(): print(f"{k}: median {st.median(v):.1f} ms (n={len(v)})")
+EOF</pre>
+
+  <h3>Functional tests, during the capture</h3>
+  <ol>
+    <li><strong>Change while asleep.</strong> Right after a publish, change a number in HA, for example <em>Humidity min change</em> 2.0 → 2.1. The next wake logs <code>session resumed, no subscribe</code> and <code>runtime config: 1 change(s) applied, 1 value(s) echoed</code>, and HA keeps 2.1. The wakes after that log no <code>runtime config</code> line. Set it back to 2.0 the same way. <em>Without UART:</em> that wake has no subscribe lines in the broker log, the device's echo of 2.1 shows on <code>cfg/rh_min_change</code> at that wake, and no further echo follows.
+      <br><strong>Passed 2026-09-29</strong> (run by the user, <em>Humidity min change</em> 2 → 3 → 2). HA published <code>3</code> at QoS 1 at 09:39:56.7 UTC while the device slept. The 09:41:55.5 wake (<code>c0</code>, no SUBSCRIBE) took it from the queue and echoed <code>3</code> at 09:41:56.7. The revert to <code>2</code>, published at 10:01:07.3, was echoed at 10:01:30.1 on the next wake. No further echo followed on the next three wakes after each change.</li>
+    <li><strong>OTA end to end:</strong> OTA #2 in step 5. The install flag arrives from the queue on a <code>no subscribe</code> wake, and the session runs as <code>&lt;device_id&gt;-ota</code>. <em>Without UART:</em> a <code>&lt;device_id&gt;-ota (p4, c1, …)</code> connect in the broker log on a wake with no subscribe lines, <code>ota/status</code> progress, then <code>ota/installed</code> = the new version.</li>
+    <li><strong>Broker restart.</strong> Restart the Mosquitto add-on between two wakes. Expected: <code>session resumed, no subscribe</code>, because persistence reloaded the session. If it logs <code>session new, subscribed</code> instead, the values must still be right, and the next wake must be <code>resumed, no subscribe</code>. <em>Then force a loss once:</em> right after a publish, connect once with a clean session under the device's id, for example <code>mosquitto_sub -h &lt;broker&gt; -u &lt;user&gt; -P &lt;pw&gt; -i ESP32_xxxxxx -t probe -E</code>. The next wake must log <code>session new, subscribed</code>, and the one after must be back to <code>no subscribe</code>. Don't run it while the device is connected, or it takes the connection over. <em>Without UART:</em> no subscribe lines on the first wake after the restart means the session was reloaded; a burst means it was lost. After the forced loss, expect one burst, then none. <code>mosquitto_sub</code> isn't installed in the dev container, so a paho client with <code>clean_session=True</code> does the forced loss.
+      <br><strong>Restart passed 2026-09-29.</strong> The user restarted the add-on at ≈ 10:33:11 UTC, between the device's 10:31:05 and 10:34:20 wakes. The 10:34:20 wake logged <code>Client ESP32_8e2674 [(null):0] disconnected: session taken over.</code>: the context it took over was the session reloaded from <code>/data/mosquitto.db</code>, which has no socket. It then connected with <code>c0</code> and sent no SUBSCRIBE (<code>aw</code> 458 ms).
+      <br><strong>Forced loss passed 2026-09-29.</strong> 0.3 s after the device's 10:37:35 wake ended, a paho client connected as <code>ESP32_8e2674 (p4, c1)</code> from the dev machine and took over the stored session, then disconnected at 10:37:36.9, which deleted it. The 10:42:26 wake had no <code>session taken over</code> line before its <code>c0</code> connect, and it subscribed once (three QoS-1 filters within 5 ms). The 10:47:18 wake took over the new session and sent no SUBSCRIBE. The re-subscribe wake cost <code>rt</code> 69.5 / <code>rx</code> 253.5 / <code>aw</code> 871.7 ms, which is the old firmware's cost on every wake.</li>
+    <li><strong>Reboot with a session present:</strong> OTA #2's reboot. Expected: <code>session resumed, subscribed</code>, the queued <code>install flag: cleared</code>, then the retained set, with <code>manifest: … differs=0</code> if still staged. <em>Without UART:</em> one subscribe burst on the first wake after the reboot, and <code>ota/installed</code> = the new version.</li>
+  </ol>
+  <p>When all of this passes, close the ticket and <a href="fw-0004_ticket_retained_config_downlink.html"><code>fw-0004_ticket_retained_config_downlink.html</code></a>.</p>
+</section>
+
+<section id="residual">
+  <h2><span class="n">7</span>What stays (accepted)</h2>
+  <ul>
+    <li><strong>Subscribe cycles cost what they do today.</strong> These are the first publish after each boot, and any wake after a lost session or a failed subscribe. The retained values stored at QoS 1 arrive at QoS 1, and the device PUBACKs each one. The single SUBSCRIBE is ≈216 B, 2 uplink frames.</li>
+    <li><strong>Boot-cycle duplicates.</strong> The first publish after boot draws up to ~14 retained deliveries plus 12 forwarded copies of the device's own current-value publishes. Mosquitto allows 20 QoS-1 messages in flight, so a few copies can still be pending at DISCONNECT. They arrive on the next wake and match what is already in effect, so nothing happens. Once per boot.</li>
+    <li><strong>A queued change costs one more fast poll (+0.5 s).</strong> Broker Nagle holds the queued PUBLISH behind CONNACK until the state PUBLISH ACKs it (ticket §6, item 4). This happens only when something changed in HA.</li>
+    <li><strong>Config-echo cycles still drain for 215–317 ms</strong>, as measured in the close-tail run.</li>
+    <li><strong>The OTA client leaves its socket open across the post-OTA reboot</strong> (seen 2026-09-29 on OTA #1: a <code>c1</code> connection with no disconnect until the next connect under the same id took it over). With keepalive off, the broker keeps it until the next <code>&lt;device_id&gt;-ota</code> connect, i.e. the next OTA. It is an idle socket, not a fault. A follow-up could stop the OTA client before <code>esp_restart()</code>.</li>
+    <li><strong>The OTA client id is 41 characters</strong> (<code>&lt;device_id&gt;-ota</code>). MQTT 3.1.1 only guarantees 23, but Mosquitto accepts longer ids by default. Its CONNECT takes 2 frames, which only matters during an OTA.</li>
+    <li><strong>Three 500 ms round trips remain:</strong> SYN, CONNECT and PUBLISH. That is fast-poll quantization (<a href="fw-0003_plan_mqtt_nagle.html"><code>fw-0003_plan_mqtt_nagle.html</code></a> §9).</li>
+    <li><strong>TX-power revert display</strong> (§2, row 5), pending your decision on that feature.</li>
+    <li><strong>Unchanged, not caused by this change:</strong> a change made in HA while the device is rebooting is overwritten. The boot publish's current-value discovery messages (<code>publish_number_discovery()</code>) land after the retained or queued command, and the last value wins. Today's firmware does the same.</li>
+  </ul>
+</section>
+
+<section id="rollback">
+  <h2><span class="n">8</span>Rollback</h2>
+  <ul>
+    <li>OTA the previous build, or let the bootloader roll back an image that was never confirmed. Old firmware connects clean as <code>ESP32_xxxxxx</code>, and Mosquitto deletes the session on that CONNECT (<code>handle_connect.c:107–111</code>). Its first boot republishes discovery without <code>"qos"</code>, so HA goes back to QoS 0. Nothing is left to clean up on the broker.</li>
+    <li>Commit A is harmless on its own: QoS-1 commands under clean sessions behave exactly as today. So B can be reverted alone.</li>
+  </ul>
+</section>
+
+<section id="follow">
+  <h2><span class="n">9</span>Follow-ups (not in this plan)</h2>
+  <ul>
+    <li>Demote <code>session …</code> to DEBUG once verified, together with the <code>close:</code> line that is waiting for the same thing.</li>
+    <li>TX-power trial/revert: drop it or rewrite it (your call). A rewrite can't rely on re-delivery: it has to publish the value in effect itself after a revert.</li>
+    <li>Round-trip quantization and the separate-CONNACK hypothesis (go-auth cache): <a href="fw-0003_plan_mqtt_nagle.html"><code>fw-0003_plan_mqtt_nagle.html</code></a> §9. Re-judge them with the new numbers.</li>
+    <li>If more subscriptions are ever added, keep the persistent client off <code>&lt;id&gt;/ota/#</code>. A wildcard there would queue all 232 chunks of every staging for the sleeping device.</li>
+    <li><strong><code>ota_push.py --clear</code> leaves HA offering the cleared version.</strong> HA's MQTT update entity ignores an empty <code>latest_version_topic</code> payload (<code>mqtt/update.py</code>, <code>_handle_latest_version_received</code> keeps the old value unless the rendered version is non-empty). After the 2026-09-29 <code>cleartest</code> check, HA kept offering <code>cleartest</code>. It was fixed by hand with one <b>non-retained</b> manifest of the running version (<code>1ccd7b6</code>). <strong>Done 2026-09-29, <code>822e751</code>:</strong> <code>--clear</code> now reads the retained <code>ota/installed</code> version and publishes a non-retained <code>{"installed_version": v, "latest_version": v}</code> on that state topic. HA's state handler accepts that JSON, and nothing on the device subscribes to it. Tested live at 10:58 UTC: HA stayed up to date, and the retained plain version was left unchanged.</li>
+    <li>The OTA client's socket stays open across the post-OTA reboot until the broker next writes to it (§7). When it does, the stale frames cost the device's next wake about +300 ms (§6, log analysis). Stop the client before <code>esp_restart()</code>.</li>
+    <li><strong>Done 2026-09-29, <code>95c60f0</code>:</strong> <code>tools/otbr_close_tail.py</code> was removed rather than fixed. Its close-tail ticket is closed, and it dropped <code>1d.</code> uptime lines, was port-blind, and missed DISCONNECTs coalesced with PUBACKs (§6). If a future close-path change needs a router-side witness, restore it from <code>28be926</code> and split sessions by the device's TCP port.</li>
+  </ul>
+</section>
+
+<section id="refs">
+  <h2><span class="n">10</span>References</h2>
+  <div class="refs">
+    <div class="ref"><a href="fw-0005_ticket_mqtt_persistent_session.html"><code>docs/tickets_and_plans/fw-0005_ticket_mqtt_persistent_session.html</code></a><span>The ticket; updated 2026-09-29 to match this plan.</span></div>
+    <div class="ref"><a href="fw-0003_plan_mqtt_nagle.html"><code>docs/tickets_and_plans/fw-0003_plan_mqtt_nagle.html</code></a><span>The frame analysis (§2–3) behind the ticket; its §6 and §8 are replaced by this plan.</span></div>
+    <div class="ref"><a href="fw-0004_ticket_retained_config_downlink.html"><code>docs/tickets_and_plans/fw-0004_ticket_retained_config_downlink.html</code></a><span>Closes with this ticket (option A).</span></div>
+    <div class="ref"><code>logs/2026-09-27__mqtt_tail_close__{uart,otbr,HA}</code><span>The "today" column in §6.</span></div>
+    <div class="ref"><code>main/mqtt_sender.cpp:135, 209–254, 556–611, 617–721, 1335, 1353–1361, 1594–1599</code><span><code>MqttCtx</code>, the discovery formats, the event handler, the client config and start functions, the OTA-only skip, the subscribes, the state ACK.</span></div>
+    <div class="ref"><code>main/ota_updater.cpp:66–70, 174–210, 316–322</code><span>Manifest and install state, <code>handle_manifest()</code>, the topic demux.</span></div>
+    <div class="ref"><code>main/runtime_config.cpp:69–83, 423–437</code><span>The rejected-TX-power echo that relied on re-delivery.</span></div>
+    <div class="ref"><code>managed_components/espressif__mqtt/mqtt_client.c:350–354, 569–574, 1422–1435, 1685–1726, 2049–2051, 2186</code><span>Id copy, clean-session flag, SUBACK event, inbound PUBACK, <code>session_present</code>, outbox cleared on stop.</span></div>
+    <div class="ref"><code>managed_components/espressif__mqtt/lib/platform_esp32_idf.c:21–40</code><span>The default <code>ESP32_xxxxxx</code> id.</span></div>
+    <div class="ref"><code>eclipse-mosquitto v2.1.2: src/handle_connect.c, src/handle_subscribe.c, src/retain.c</code><span>Session present, session delete, queued-after-CONNACK, retained re-send, outgoing QoS.</span></div>
+    <div class="ref"><code>home-assistant/addons: mosquitto/rootfs/usr/share/tempio/mosquitto.gtpl, CHANGELOG.md</code><span>Broker config; add-on 7.0.0 = Mosquitto 2.1.2.</span></div>
+    <div class="ref"><code>tools/ota_push.py</code> (<code>clear_stale()</code>, <code>publish_retained()</code>)<span>Empty QoS-1 deletes on re-stage and <code>--clear</code>.</span></div>
+  </div>
+</section>
+
+</div>
+
+<script>
+(function () {
+  var KEY = "plan-mqtt-persistent-session";
+  var boxes = Array.prototype.slice.call(document.querySelectorAll(".step > input[type=checkbox]"));
+  var state = {};
+  try { state = JSON.parse(localStorage.getItem(KEY) || "{}") || {}; } catch (e) { state = {}; }
+  function render() {
+    var done = 0;
+    boxes.forEach(function (b) { b.closest(".step").classList.toggle("done", b.checked); if (b.checked) done++; });
+    var p = document.getElementById("progress");
+    if (p) p.textContent = done + " of " + boxes.length + " steps done";
+  }
+  boxes.forEach(function (b) {
+    b.checked = !!state[b.id];
+    b.addEventListener("change", function () {
+      state[b.id] = b.checked;
+      try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {}
+      render();
+    });
+  });
+  var reset = document.getElementById("reset");
+  if (reset) reset.addEventListener("click", function () {
+    state = {};
+    try { localStorage.removeItem(KEY); } catch (e) {}
+    boxes.forEach(function (b) { b.checked = false; });
+    render();
+  });
+  render();
+})();
+</script>
+</body>
+</html>
