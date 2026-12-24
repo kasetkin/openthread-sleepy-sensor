@@ -15,7 +15,7 @@
   <p class="lede">The order of work for <a href="tool-0002_ticket_uv_ruff.html">ticket TOOL-2</a>. The Python tools move from pip to uv first, then ruff is configured and its findings are triaged and fixed. One container rebuild at the end proves the result. Nothing here changes the firmware.</p>
 
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">written 2026-12-24; Q1&ndash;Q2 answered; not implemented</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">written 2026-12-24; P1 done; P4 can run after a rebuild</span></span></div>
     <div class="field"><span class="k">Type</span><span class="v">Implementation plan</span></div>
     <div class="field"><span class="k">Ticket</span><span class="v"><a href="tool-0002_ticket_uv_ruff.html"><code>tool-0002_ticket_uv_ruff.html</code></a> (TOOL-2)</span></div>
     <div class="field"><span class="k">Author</span><span class="v">Claude</span></div>
@@ -35,7 +35,7 @@
   </div>
 
   <h2>1. Phase order and why</h2>
-  <p>P1 must land as one commit: removing the pip line without the script headers would break both paho scripts in a new container. P2 needs the ruff that P1 installs. The rebuild comes last, so one rebuild covers everything, including the editor extension.</p>
+  <p>P1 must land as one commit: removing the pip line without the script headers would break both paho scripts in a new container. P2 needs the ruff that P1 installs. The rebuild check, P4, needs only P1, which has every change to the container, so one rebuild covers them all. P4 can run before P2 and P3.</p>
   <div class="table-wrap"><table>
     <thead><tr><th>Phase</th><th>What</th><th>Where</th><th>Changes device behaviour?</th></tr></thead>
     <tbody>
@@ -58,12 +58,12 @@
 
   <h2>3. P1 &mdash; Python tools run through uv, with no pip</h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">not started</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Done</span> <span class="tag">2026-12-24, f68b38e</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v"><span class="pill ok">None</span></span></div>
   </div>
   <p>The container's setup script installs pinned uv and ruff, and stops installing into the IDF environment. The two scripts that need paho-mqtt declare it themselves, and uv supplies it.</p>
   <ol class="tasks">
-    <li><span class="box"></span><span>Choose the versions by the ticket's D1: the newest stable release that is at least 5 days old and has no known security problem. As checked on 2026-12-24 at 13:41 UTC, the newest release of each qualifies:
+    <li><span class="box done"></span><span>Choose the versions by the ticket's D1: the newest stable release that is at least 5 days old and has no known security problem. As checked on 2026-12-24 at 13:41 UTC, the newest release of each qualifies:
   <div class="table-wrap"><table>
     <thead><tr><th>Package</th><th>Pin</th><th>Released</th></tr></thead>
     <tbody>
@@ -73,7 +73,7 @@
     </tbody>
   </table></div>
 No advisory in OSV or in the projects' GitHub advisories affects these three. If you take a newer release, repeat both checks and read its breaking changes.</span></li>
-    <li><span class="box"></span><span><code>.devcontainer/setup.sh</code>: replace the pip line and its comment with this, after the line that sets <code>core.hooksPath</code>, so a failed download can't leave the pre-commit hook disabled:
+    <li><span class="box done"></span><span><code>.devcontainer/setup.sh</code>: replace the pip line and its comment with this, after the line that sets <code>core.hooksPath</code>, so a failed download can't leave the pre-commit hook disabled:
 <pre># uv + ruff for the project's Python tools: never pip, never the IDF env.
 # Pins: at least 5 days old and no known security problem (ticket TOOL-2, D1).
 UV_VERSION=0.14.0
@@ -82,16 +82,18 @@ curl -LsSf "https://astral.sh/uv/${UV_VERSION}/install.sh" \
   | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
 UV_TOOL_BIN_DIR=/usr/local/bin uv tool install "ruff==${RUFF_VERSION}"</pre>
 There is no "already installed" test, unlike in the ticket: it would skip a changed pin.</span></li>
-    <li><span class="box"></span><span><code>tools/ota_push.py</code> and <code>tools/mqtt_broker_log.py</code>: replace the shebang with the header below, and make <code>mqtt_broker_log.py</code> executable. The exact pin stops uv from picking up a release younger than 5 days.
+    <li><span class="box done"></span><span><code>tools/ota_push.py</code> and <code>tools/mqtt_broker_log.py</code>: replace the shebang with the header below, and make <code>mqtt_broker_log.py</code> executable. The exact pin stops uv from picking up a release younger than 5 days.
 <pre>#!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = "&gt;=3.12"
 # dependencies = ["paho-mqtt==2.2.0"]
 # ///</pre></span></li>
-    <li><span class="box"></span><span>README, OTA section: say that the machine running <code>ota_push.py</code>, host or container, needs uv, that uv supplies the dependency, and how to install uv on the host. Tell the owner when P1 lands: the host shares this checkout, so from then on <code>tools/ota_push.py</code> fails there until uv is installed. Until then, <code>python3 tools/ota_push.py</code> still works on a host whose Python has paho-mqtt.</span></li>
-    <li><span class="box"></span><span>Run the new install lines in the current container, so P2 has ruff. Leave the paho-mqtt already in the IDF environment alone: the rebuild removes it.</span></li>
-    <li><span class="box"></span><span>Checks: <code>uv --version</code> and <code>ruff --version</code> print the pins, also through <code>bash -c</code>. <code>tools/ota_push.py --help</code> and <code>tools/mqtt_broker_log.py --help</code> work when run directly. <code>uv run --script tools/rtc_slow_cal_repro/clock_drift.py --help</code> works. The unit tests pass (40 on 2026-12-24, 2 of them skipped because their raw export is not in git).</span></li>
+    <li><span class="box done"></span><span>Add <code>charliermarsh.ruff</code> to the VS Code extensions in <code>.devcontainer/devcontainer.json</code>.</span></li>
+    <li><span class="box done"></span><span>README, OTA section: say that the machine running <code>ota_push.py</code>, host or container, needs uv, that uv supplies the dependency, and how to install uv on the host. Tell the owner when P1 lands: the host shares this checkout, so from then on <code>tools/ota_push.py</code> fails there until uv is installed. Until then, <code>python3 tools/ota_push.py</code> still works on a host whose Python has paho-mqtt.</span></li>
+    <li><span class="box done"></span><span>Run the new install lines in the current container, so P2 has ruff. Leave the paho-mqtt already in the IDF environment alone: the rebuild removes it.</span></li>
+    <li><span class="box done"></span><span>Checks: <code>uv --version</code> and <code>ruff --version</code> print the pins, also through <code>bash -c</code>. <code>tools/ota_push.py --help</code> and <code>tools/mqtt_broker_log.py --help</code> work when run directly. <code>uv run --script tools/rtc_slow_cal_repro/clock_drift.py --help</code> works. The unit tests pass (40 on 2026-12-24, 2 of them skipped because their raw export is not in git).</span></li>
   </ol>
+  <p><b>As run (2026-12-24).</b> All checks passed in the current container, with paho-mqtt loaded from uv's own environment. The full <code>setup.sh</code> has not run in a new container yet: that is P4.</p>
 
   <h2>4. P2 &mdash; ruff config and findings report <span class="pill sm open">stop</span></h2>
   <div class="fields">
@@ -107,7 +109,6 @@ target-version = "py312"
 [per-file-target-version]
 # Shared upstream; its header promises Python 3.10
 "tools/rtc_slow_cal_repro/clock_drift.py" = "py310"</pre></span></li>
-    <li><span class="box"></span><span>Add <code>charliermarsh.ruff</code> to the VS Code extensions in <code>.devcontainer/devcontainer.json</code>.</span></li>
     <li><span class="box"></span><span>Checks: <code>ruff check --show-files .</code> lists exactly the files of <code>git ls-files '*.py'</code> (13 on 2026-12-24).</span></li>
     <li><span class="box"></span><span>Run <code>ruff check .</code> without fixing anything, and update this table. ruff 0.17.8 found 37 problems on 2026-12-24:
   <div class="table-wrap"><table>
@@ -141,24 +142,24 @@ target-version = "py312"
   <h2>6. P4 &mdash; verify in a rebuilt container <span class="pill sm open">stop</span></h2>
   <div class="fields">
     <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">not started</span></span></div>
-    <div class="field"><span class="k">Blocked by</span><span class="v">P3</span></div>
+    <div class="field"><span class="k">Blocked by</span><span class="v">P1</span></div>
   </div>
   <p>Only a new container shows that <code>setup.sh</code> works from nothing and that the IDF environment stays clean. A rebuild ends the running session, so the owner starts it.</p>
   <ol class="tasks">
     <li><span class="box"></span><span>Stop for the owner: rebuild the dev container, then start a new session for the checks below.</span></li>
     <li><span class="box"></span><span>Checks: <code>uv --version</code> and <code>ruff --version</code> print the pins in an interactive terminal and through <code>bash -c</code>.</span></li>
     <li><span class="box"></span><span>Checks: <code>python3 -c "import paho"</code> fails, and <code>git config core.hooksPath</code> prints <code>.githooks</code>.</span></li>
-    <li><span class="box"></span><span>Checks: <code>ruff check .</code> exits 0, the unit tests pass, and <code>python3 build.py</code> builds the firmware.</span></li>
+    <li><span class="box"></span><span>Checks: the unit tests pass, and <code>python3 build.py</code> builds the firmware.</span></li>
     <li><span class="box"></span><span>Checks: <code>tools/mqtt_broker_log.py record</code> connects to the broker and receives log lines.</span></li>
     <li><span class="box"></span><span>Stop for the owner: agree on a real <code>tools/ota_push.py</code> run, either staging or <code>--clear</code>. It changes retained messages on the broker, and staging offers the device an update. On the host, the owner installs uv (a version that meets D1) and runs <code>tools/ota_push.py --help</code>, then does the real run from there.</span></li>
   </ol>
 
   <h2>7. Verification</h2>
   <ul class="checks">
-    <li><span class="box"></span><span>P1: both paho scripts start through uv, and nothing in the repo calls pip.</span></li>
+    <li><span class="box done"></span><span>P1: both paho scripts start through uv, and nothing in the repo calls pip.</span></li>
     <li><span class="box"></span><span>P2: ruff covers exactly our tracked Python files, and every finding is covered by D4 or a later decision.</span></li>
     <li><span class="box"></span><span>P3: <code>ruff check .</code> exits 0 and the tests pass.</span></li>
-    <li><span class="box"></span><span>P4: all of the ticket's "Done when" list holds in the rebuilt container.</span></li>
+    <li><span class="box"></span><span>P4: the container and script items of the ticket's "Done when" list hold in the rebuilt container.</span></li>
   </ul>
 
   <h3>Explicitly not in this change</h3>
@@ -174,6 +175,7 @@ target-version = "py312"
     <div><div class="when">2026-12-24</div>The owner changes the minimum release age in D1 from 7 to 5 days. Pins move to uv 0.14.0 and ruff 0.17.8, and the trial runs were repeated with them: same results.</div>
     <div><div class="when">2026-12-24</div>The owner accepts the proposed ruff triage: Q1 is answered and becomes the ticket's D4. P2 now stops only for findings the table does not cover.</div>
     <div><div class="when">2026-12-24</div>Q2 answered: the owner runs <code>ota_push.py</code> on the host (ticket D5). P1 and P4 now cover the host.</div>
+    <div><div class="when">2026-12-24</div>P1 done (f68b38e). The owner wants to rebuild now, so P4 is blocked only by P1, and the ruff editor extension moved from P2 to P1.</div>
   </div>
 
   <footer>Related: <a href="tool-0002_ticket_uv_ruff.html">TOOL-2 ticket</a>, <a href="tool-0003_ticket_render_check.html">TOOL-3 ticket</a>, <code>.devcontainer/setup.sh</code>, <code>tools/</code>.</footer>

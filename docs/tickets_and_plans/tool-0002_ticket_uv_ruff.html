@@ -16,12 +16,12 @@
   <h1>Add uv and ruff to the dev container, and stop installing Python packages with pip</h1>
   <p class="lede">The project's Python tools should run through uv and be checked by ruff. Neither is installed today, and the container's post-create script puts the one third-party package the tools need into ESP-IDF's own Python environment with pip. This ticket installs both tools when the container is created, moves that dependency into the script that uses it, and adds a ruff config.</p>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">planned 2026-12-24; not implemented</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">P1 done 2026-12-24 (f68b38e); container rebuild next</span></span></div>
     <div class="field"><span class="k">Triage</span><span class="v mono">enhancement, ready-for-agent</span></div>
     <div class="field"><span class="k">Plan</span><span class="v"><a href="tool-0002_plan_uv_ruff.html">P1&ndash;P4</a></span></div>
   </div>
   <div class="facts">
-    <span class="chip open">OPEN · planned</span>
+    <span class="chip open">IN PROGRESS · P1 done</span>
     <span class="chip">Created 2026-09-29</span>
     <span class="chip">Priority: low (tooling)</span>
     <span class="chip">Area: .devcontainer/, tools/</span>
@@ -197,6 +197,7 @@ target-version = "py312"</pre>
     <div><div class="when">2026-12-24</div>D1 amended by the owner: minimum release age 5 days instead of 7. The plan's pins are updated.</div>
     <div><div class="when">2026-12-24</div>The owner accepts the proposed ruff triage: D4 recorded.</div>
     <div><div class="when">2026-12-24</div>D5 recorded: the owner runs <code>ota_push.py</code> on the host.</div>
+    <div><div class="when">2026-12-24</div>P1 implemented (f68b38e): uv and ruff installed, pip removed. Not yet verified in a rebuilt container.</div>
   </div>
 </section>
 
