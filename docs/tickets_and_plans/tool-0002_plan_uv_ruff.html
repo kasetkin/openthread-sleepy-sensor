@@ -15,7 +15,7 @@
   <p class="lede">The order of work for <a href="tool-0002_ticket_uv_ruff.html">ticket TOOL-2</a>. The Python tools move from pip to uv first, then ruff is configured and its findings are triaged and fixed. One container rebuild at the end proves the result. Nothing here changes the firmware.</p>
 
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">written 2026-12-24; P1 done; P4 can run after a rebuild</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">written 2026-12-24; P1&ndash;P3 done; P4 waits for the owner</span></span></div>
     <div class="field"><span class="k">Type</span><span class="v">Implementation plan</span></div>
     <div class="field"><span class="k">Ticket</span><span class="v"><a href="tool-0002_ticket_uv_ruff.html"><code>tool-0002_ticket_uv_ruff.html</code></a> (TOOL-2)</span></div>
     <div class="field"><span class="k">Author</span><span class="v">Claude</span></div>
@@ -97,25 +97,25 @@ There is no "already installed" test, unlike in the ticket: it would skip a chan
 
   <h2>4. P2 &mdash; ruff config and findings report <span class="pill sm open">stop</span></h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">not started</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Done</span> <span class="tag">2026-12-24, af0c417</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P1</span></div>
   </div>
   <p>ruff covers every Python file we wrote (the ticket's D2): <code>tools/</code>, <code>build.py</code> and <code>flash_and_monitor.py</code>. The last two still run with the IDF Python. No exclude list is needed: run from the repo root, ruff skips what <code>.gitignore</code> lists, which covers <code>esp-idf/</code>, <code>managed_components/</code> and <code>build/</code>.</p>
   <ol class="tasks">
-    <li><span class="box"></span><span>Add <code>ruff.toml</code> at the repo root, with ruff's default rules:
+    <li><span class="box done"></span><span>Add <code>ruff.toml</code> at the repo root, with ruff's default rules:
 <pre>line-length = 100
 target-version = "py312"
 
 [per-file-target-version]
 # Shared upstream; its header promises Python 3.10
 "tools/rtc_slow_cal_repro/clock_drift.py" = "py310"</pre></span></li>
-    <li><span class="box"></span><span>Checks: <code>ruff check --show-files .</code> lists exactly the files of <code>git ls-files '*.py'</code> (13 on 2026-12-24).</span></li>
-    <li><span class="box"></span><span>Run <code>ruff check .</code> without fixing anything, and update this table. ruff 0.17.8 found 37 problems on 2026-12-24:
+    <li><span class="box done"></span><span>Checks: <code>ruff check --show-files .</code> lists exactly the files of <code>git ls-files '*.py'</code> (13 on 2026-12-24, plus <code>ruff.toml</code> itself).</span></li>
+    <li><span class="box done"></span><span>Run <code>ruff check .</code> without fixing anything, and update this table. ruff 0.17.8 found 36 problems on 2026-12-24, after P1:
   <div class="table-wrap"><table>
     <thead><tr><th>Rule</th><th>Count</th><th>What</th><th>Decision (D4)</th></tr></thead>
     <tbody>
       <tr><td class="id">UP017</td><td>9</td><td><code>timezone.utc</code> instead of <code>datetime.UTC</code></td><td>Fix</td></tr>
-      <tr><td class="id">EXE001</td><td>8</td><td>Shebang on a file that is not executable (7 after P1)</td><td>Ignore in <code>ruff.toml</code>: these are run as <code>python3 file.py</code></td></tr>
+      <tr><td class="id">EXE001</td><td>7</td><td>Shebang on a file that is not executable</td><td>Ignore in <code>ruff.toml</code>: these are run as <code>python3 file.py</code></td></tr>
       <tr><td class="id">FURB167</td><td>5</td><td><code>re.I</code>, <code>re.S</code> instead of the long names</td><td>Fix</td></tr>
       <tr><td class="id">RUF007</td><td>5</td><td><code>zip()</code> over successive pairs instead of <code>itertools.pairwise()</code></td><td>Fix; this is in the power calculations, so rely on their tests</td></tr>
       <tr><td class="id">syntax</td><td>2</td><td><code>clock_drift.py:585</code> needs Python 3.12</td><td>Fix the line, so that 3.10 works as promised</td></tr>
@@ -124,41 +124,44 @@ target-version = "py312"
     </tbody>
   </table></div>
 </span></li>
-    <li><span class="box"></span><span>Stop for the owner only if the refreshed list has a rule that is not in this table: its fix or ignore needs a decision. Otherwise go on to P3.</span></li>
+    <li><span class="box done"></span><span>Stop for the owner only if the refreshed list has a rule that is not in this table: its fix or ignore needs a decision. Otherwise go on to P3.</span></li>
   </ol>
+  <p><b>As run (2026-12-24).</b> ruff covers exactly the 13 tracked Python files. Every finding is in the table, so there was no stop.</p>
 
   <h2>5. P3 &mdash; clean <code>ruff check</code></h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">not started</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Done</span> <span class="tag">2026-12-24, 7e77387</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P2</span></div>
   </div>
   <p>Apply the table in P2, which the owner accepted (D4). No behaviour changes.</p>
   <ol class="tasks">
-    <li><span class="box"></span><span>Fix or ignore each rule as decided. Give every ignore in <code>ruff.toml</code> a comment with its reason.</span></li>
-    <li><span class="box"></span><span>Don't run <code>ruff format</code>: it would rewrite all 13 files, and that is a separate decision.</span></li>
-    <li><span class="box"></span><span>Checks: <code>ruff check .</code> exits 0. The unit tests and <code>python3 tools/power_model.py --check-regression</code> pass. <code>--help</code> works for every changed script that has it. If <code>build.py</code> or <code>flash_and_monitor.py</code> changed, <code>python3 build.py</code> still builds.</span></li>
+    <li><span class="box done"></span><span>Fix or ignore each rule as decided. Give every ignore in <code>ruff.toml</code> a comment with its reason.</span></li>
+    <li><span class="box done"></span><span>Don't run <code>ruff format</code>: it would rewrite all 13 files, and that is a separate decision.</span></li>
+    <li><span class="box done"></span><span>Checks: <code>ruff check .</code> exits 0. The unit tests and <code>python3 tools/power_model.py --check-regression</code> pass. <code>--help</code> works for every changed script that has it. If <code>build.py</code> or <code>flash_and_monitor.py</code> changed, <code>python3 build.py</code> still builds.</span></li>
   </ol>
+  <p><b>As run (2026-12-24).</b> All checks passed, and the firmware still builds. <code>ha_log_metrics.py</code>, <code>battery_power_from_history.py</code>, <code>power_model.py --check-regression</code>, <code>mqtt_broker_log.py extract</code> and <code>clock_drift.py matrix</code> print the same output as before the fixes. <code>clock_drift.py --help</code> runs on Python 3.10. Not run: <code>flash_and_monitor.py</code> beyond <code>--help</code>.</p>
 
   <h2>6. P4 &mdash; verify in a rebuilt container <span class="pill sm open">stop</span></h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">not started</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">container checks passed 2026-12-24; <code>ota_push.py</code> run and host check wait for the owner</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P1</span></div>
   </div>
   <p>Only a new container shows that <code>setup.sh</code> works from nothing and that the IDF environment stays clean. A rebuild ends the running session, so the owner starts it.</p>
   <ol class="tasks">
-    <li><span class="box"></span><span>Stop for the owner: rebuild the dev container, then start a new session for the checks below.</span></li>
-    <li><span class="box"></span><span>Checks: <code>uv --version</code> and <code>ruff --version</code> print the pins in an interactive terminal and through <code>bash -c</code>.</span></li>
-    <li><span class="box"></span><span>Checks: <code>python3 -c "import paho"</code> fails, and <code>git config core.hooksPath</code> prints <code>.githooks</code>.</span></li>
-    <li><span class="box"></span><span>Checks: the unit tests pass, and <code>python3 build.py</code> builds the firmware.</span></li>
-    <li><span class="box"></span><span>Checks: <code>tools/mqtt_broker_log.py record</code> connects to the broker and receives log lines.</span></li>
+    <li><span class="box done"></span><span>Stop for the owner: rebuild the dev container, then start a new session for the checks below.</span></li>
+    <li><span class="box done"></span><span>Checks: <code>uv --version</code> and <code>ruff --version</code> print the pins in an interactive terminal and through <code>bash -c</code>.</span></li>
+    <li><span class="box done"></span><span>Checks: <code>python3 -c "import paho"</code> fails, and <code>git config core.hooksPath</code> prints <code>.githooks</code>.</span></li>
+    <li><span class="box done"></span><span>Checks: the unit tests pass, and <code>python3 build.py</code> builds the firmware.</span></li>
+    <li><span class="box done"></span><span>Checks: <code>tools/mqtt_broker_log.py record</code> connects to the broker and receives log lines.</span></li>
     <li><span class="box"></span><span>Stop for the owner: agree on a real <code>tools/ota_push.py</code> run, either staging or <code>--clear</code>. It changes retained messages on the broker, and staging offers the device an update. On the host, the owner installs uv (a version that meets D1) and runs <code>tools/ota_push.py --help</code>, then does the real run from there.</span></li>
   </ol>
+  <p><b>As run (2026-12-24).</b> In the container created at 13:50 UTC: both pins print, the IDF environment has no paho-mqtt, the hook path is set, the tests pass (40, 2 skipped) and <code>python3 build.py</code> builds (not flashed). The recorder connected and received broker log lines during a 60-second run. <code>tools/ota_push.py --help</code> works in the container.</p>
 
   <h2>7. Verification</h2>
   <ul class="checks">
     <li><span class="box done"></span><span>P1: both paho scripts start through uv, and nothing in the repo calls pip.</span></li>
-    <li><span class="box"></span><span>P2: ruff covers exactly our tracked Python files, and every finding is covered by D4 or a later decision.</span></li>
-    <li><span class="box"></span><span>P3: <code>ruff check .</code> exits 0 and the tests pass.</span></li>
+    <li><span class="box done"></span><span>P2: ruff covers exactly our tracked Python files, and every finding is covered by D4 or a later decision.</span></li>
+    <li><span class="box done"></span><span>P3: <code>ruff check .</code> exits 0 and the tests pass.</span></li>
     <li><span class="box"></span><span>P4: the container and script items of the ticket's "Done when" list hold in the rebuilt container.</span></li>
   </ul>
 
@@ -176,6 +179,7 @@ target-version = "py312"
     <div><div class="when">2026-12-24</div>The owner accepts the proposed ruff triage: Q1 is answered and becomes the ticket's D4. P2 now stops only for findings the table does not cover.</div>
     <div><div class="when">2026-12-24</div>Q2 answered: the owner runs <code>ota_push.py</code> on the host (ticket D5). P1 and P4 now cover the host.</div>
     <div><div class="when">2026-12-24</div>P1 done (f68b38e). The owner wants to rebuild now, so P4 is blocked only by P1, and the ruff editor extension moved from P2 to P1.</div>
+    <div><div class="when">2026-12-24</div>Container rebuilt, and its P4 checks pass. P2 (af0c417) and P3 (7e77387) done. Left in P4: a real <code>ota_push.py</code> run, and uv on the host.</div>
   </div>
 
   <footer>Related: <a href="tool-0002_ticket_uv_ruff.html">TOOL-2 ticket</a>, <a href="tool-0003_ticket_render_check.html">TOOL-3 ticket</a>, <code>.devcontainer/setup.sh</code>, <code>tools/</code>.</footer>
