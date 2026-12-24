@@ -13,7 +13,7 @@
   <div class="eyebrow">Plan &middot; FW-8 &middot; openthread-sleepy-sensor &middot; measurement</div>
   <h1>Plan: clock error with and without the PR #19250 fix on more chips</h1>
   <p class="lede">The order of work for <a href="fw-0008_ticket_clock_error_more_chips.html">ticket FW-8</a>. The three ESP32-C6 come first, because they need no
-    new firmware and their results can be posted while the ESP32-S3 is being set up.</p>
+    new firmware. The ESP32-S3 work starts only when they are finished (D17).</p>
 
   <div class="fields">
     <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-24; P1 started; no open questions</span></span></div>
@@ -38,13 +38,13 @@
       <tr><td class="id">P8</td><td>ESP32-S3 results and comment <span class="pill sm open">stop</span></td><td>ticket, GitHub</td><td>Review and post</td></tr>
     </tbody>
   </table></div>
-  <p>P6 needs no board, so it can be done during P2&ndash;P5. The other measuring phases share one bench and run one after another.</p>
+  <p>The phases run one after another: the measuring ones share one bench, and no ESP32-S3 work starts before the ESP32-C6 part is finished (D17).</p>
   <h3>Runs</h3>
   <p>12 runs of 130 min: 26 h of capture, plus flashing and waiting for board swaps.</p>
   <div class="table-wrap"><table>
     <thead><tr><th>Run</th><th>Board</th><th>ESP-IDF</th><th>Build</th><th>Boot (UTC)</th><th>Measured, ppm</th><th>Replayed stock / fix, ppm</th><th>Die &deg;C, min..max (mean)</th></tr></thead>
     <tbody>
-      <tr><td class="id">1</td><td>C6-1</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
+      <tr><td class="id">1</td><td>C6-1</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td>2026-12-24 16:27:44</td><td></td><td></td><td></td></tr>
       <tr><td class="id">2</td><td>C6-1</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
       <tr><td class="id">3</td><td>C6-1</td><td><code>c67e414a1c</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
       <tr><td class="id">4</td><td>C6-1</td><td><code>c67e414a1c</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
@@ -60,7 +60,7 @@
   </table></div>
 
   <h2>2. Questions for the owner</h2>
-  <p>None open. The owner's answers of 2026-12-24 are D1&ndash;D16 in the ticket.</p>
+  <p>None open. The owner's answers of 2026-12-24 are D1&ndash;D17 in the ticket.</p>
 
   <h2>3. P1 &mdash; First ESP32-C6 run on the PR head</h2>
   <div class="fields">
@@ -132,7 +132,7 @@
   <h2>8. P6 &mdash; ESP32-S3 configuration and builds</h2>
   <div class="fields">
     <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">not started</span></span></div>
-    <div class="field"><span class="k">Blocked by</span><span class="v">P1</span></div>
+    <div class="field"><span class="k">Blocked by</span><span class="v">P5 <span class="tag">D17</span></span></div>
   </div>
   <p>No board needed.</p>
   <ol class="tasks">
@@ -195,6 +195,8 @@
       esptool, no buttons needed. <b>Not verified on hardware:</b> run 1 has not booted. The board stays in download mode after a USB
       reset (<code>boot:0x77 DOWNLOAD</code>), and esptool does not support a watchdog reset on the ESP32-C6, because a USB controller bug can
       make the port disappear. The owner has to tap RESET, without BOOT. The same applies to P2's restart step. The capture is running.</div>
+    <div><div class="when">2026-12-24</div>The owner taps RESET; run 1 boots at 16:27:44 UTC and light-sleeps, with no reset since. The owner
+      also postpones all ESP32-S3 work until the ESP32-C6 part is finished (D17): P6 is now blocked by P5.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,

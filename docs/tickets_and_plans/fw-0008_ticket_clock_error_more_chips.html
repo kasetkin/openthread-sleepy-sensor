@@ -13,10 +13,10 @@
   <div class="eyebrow">Ticket FW-8 &middot; openthread-sleepy-sensor &middot; RTC_SLOW calibration, upstream</div>
   <h1>Measure clock error with and without the PR #19250 fix on three new ESP32-C6 and two ESP32-S3 boards</h1>
   <p class="lede">Every number posted for <a href="https://github.com/espressif/esp-idf/pull/19250">PR #19250</a> comes from one ESP32-C6. This ticket repeats the measurement on three
-    more ESP32-C6 and, for the first time, on two ESP32-S3, and posts the results to <a href="https://github.com/espressif/esp-idf/issues/19248">issue #19248</a>. Planned, not started.</p>
+    more ESP32-C6 and, for the first time, on two ESP32-S3, and posts the results to <a href="https://github.com/espressif/esp-idf/issues/19248">issue #19248</a>.</p>
 
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">written 2026-12-24; planned; not started</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-24; P1 running</span></span></div>
     <div class="field"><span class="k">Triage</span><span class="v mono">enhancement, ready-for-agent</span></div>
     <div class="field"><span class="k">Priority</span><span class="v">Medium</span></div>
     <div class="field"><span class="k">Type</span><span class="v">Measurement</span></div>
@@ -124,6 +124,7 @@
       <tr><td class="id">D14</td><td>Wiring?</td><td>The owner handles it.</td></tr>
       <tr><td class="id">D15</td><td>Publishing?</td><td>Two comments on issue #19248, ESP32-C6 first, then ESP32-S3. Claude drafts, the owner posts.</td></tr>
       <tr><td class="id">D16</td><td>Flashing?</td><td>A script watches for the board and flashes when it can, with no time limit, because the owner may be away at night. The owner presses buttons only if it hasn't succeeded.</td></tr>
+      <tr><td class="id">D17</td><td>When does the ESP32-S3 work start?</td><td>After the ESP32-C6 part is finished. No ESP32-S3 code before that.</td></tr>
     </tbody>
   </table></div>
 
@@ -151,6 +152,8 @@
       Nothing built or flashed yet.</div>
     <div><div class="when">2026-12-24</div>Plan phases re-sliced, now P1&ndash;P8. R3 points to P7. Scope and decisions
       unchanged.</div>
+    <div><div class="when">2026-12-24</div>P1 started: run 1 is being captured on C6-1. D17 added: no ESP32-S3 work until the
+      ESP32-C6 part is finished.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_plan_clock_error_more_chips.html">FW-8 plan</a>,
