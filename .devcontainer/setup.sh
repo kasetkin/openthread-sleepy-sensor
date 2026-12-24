@@ -42,3 +42,6 @@ EOF
 # Python deps of the project's own scripts that the IDF python env lacks
 # (tools/ota_push.py). Installed into the IDF env, which is `python3` on PATH.
 python -m pip install --quiet paho-mqtt
+
+# Pre-commit hook: refuses values from secrets.yaml and updates the ticket board
+git -C "$(dirname "$0")/.." config core.hooksPath .githooks

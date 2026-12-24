@@ -1,0 +1,6 @@
+#!/bin/sh
+# Enabled with: git config core.hooksPath .githooks (.devcontainer/setup.sh does it)
+set -e
+cd "$(git rev-parse --show-toplevel)"
+python3 tools/check_staged_secrets.py
+python3 tools/ticket_board.py --staged
