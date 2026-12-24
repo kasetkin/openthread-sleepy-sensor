@@ -119,6 +119,7 @@
   <h2><span class="n">7</span>References</h2>
   <div class="refs">
     <div class="ref"><a href="fw-0007_plan_upstream_rtc_slow_cal.html"><code>fw-0007_plan_upstream_rtc_slow_cal.html</code></a><span>The plan: patch design, where the code lives, steps.</span></div>
+    <div class="ref"><a href="fw-0008_ticket_clock_error_more_chips.html"><code>fw-0008_ticket_clock_error_more_chips.html</code></a><span>FW-8: the same measurement on three more ESP32-C6 and two ESP32-S3.</span></div>
     <div class="ref"><code>main/rtc_clock_fix.cpp</code>, <code>main/CMakeLists.txt:28</code><span>Our fix and the wrap.</span></div>
     <div class="ref"><code>logs/2026-09-22__rtc_correction_log_{UART.log,otbr.log,HA.csv}</code><span>First hardware verification of the fix (cb32d87-dirty, 86 min).</span></div>
     <div class="ref"><code>esp-idf master: components/esp_hw_support/sleep_modes.c</code><span><code>sleep_low_power_clock_calibration()</code> :778-814; the esp_timer advance after wake :1740-1750; <code>s_lightsleep_cnt++</code> :1716.</span></div>

@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Plan: clock error with and without the PR #19250 fix on more chips</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tickets.css">
+</head>
+<body>
+<main>
+  <div class="eyebrow">Plan &middot; FW-8 &middot; openthread-sleepy-sensor &middot; measurement</div>
+  <h1>Plan: clock error with and without the PR #19250 fix on more chips</h1>
+  <p class="lede">The order of work for <a href="fw-0008_ticket_clock_error_more_chips.html">ticket FW-8</a>. The three ESP32-C6 come first, because they need no
+    new firmware and their results can be posted while the ESP32-S3 is being set up.</p>
+
+  <div class="fields">
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">written 2026-12-24; no open questions; not started</span></span></div>
+    <div class="field"><span class="k">Type</span><span class="v">Measurement plan</span></div>
+    <div class="field"><span class="k">Ticket</span><span class="v"><a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a></span></div>
+    <div class="field"><span class="k">Author</span><span class="v">Claude</span></div>
+    <div class="field"><span class="k">Created</span><span class="v mono">2026-12-24</span></div>
+    <div class="field"><span class="k">Blocked by</span><span class="v"><span class="pill ok">None</span></span></div>
+  </div>
+
+  <h2>1. Phase order and why</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Phase</th><th>What</th><th>Where</th><th>Needs the owner?</th></tr></thead>
+    <tbody>
+      <tr><td class="id">P1</td><td>Tools, flashing script, ESP32-C6 builds</td><td>code</td><td>No</td></tr>
+      <tr><td class="id">P2</td><td>C6-1: four runs, two ESP-IDF versions</td><td>C6-1</td><td>Buttons, if the script can't catch the board</td></tr>
+      <tr><td class="id">P3</td><td>C6-2 and C6-3: two runs each</td><td>C6-2, C6-3</td><td>Board swaps, maybe buttons</td></tr>
+      <tr><td class="id">P4</td><td>ESP32-C6 results and comment <span class="pill sm open">stop</span></td><td>ticket, GitHub</td><td>Review and post</td></tr>
+      <tr><td class="id">P5</td><td>ESP32-S3 configuration, builds and bench check</td><td>code, S3-1</td><td>Connect S3-1</td></tr>
+      <tr><td class="id">P6</td><td>S3-1 and S3-2: two runs each</td><td>S3-1, S3-2</td><td>Board swap, maybe buttons</td></tr>
+      <tr><td class="id">P7</td><td>ESP32-S3 results and comment <span class="pill sm open">stop</span></td><td>ticket, GitHub</td><td>Review and post</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Runs</h3>
+  <p>12 runs of 130 min: 26 h of capture, plus flashing and waiting for board swaps.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Run</th><th>Board</th><th>ESP-IDF</th><th>Build</th><th>Boot (UTC)</th><th>Measured, ppm</th><th>Replayed stock / fix, ppm</th><th>Die &deg;C, min..max (mean)</th></tr></thead>
+    <tbody>
+      <tr><td class="id">1</td><td>C6-1</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
+      <tr><td class="id">2</td><td>C6-1</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
+      <tr><td class="id">3</td><td>C6-1</td><td><code>c67e414a1c</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
+      <tr><td class="id">4</td><td>C6-1</td><td><code>c67e414a1c</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
+      <tr><td class="id">5</td><td>C6-2</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
+      <tr><td class="id">6</td><td>C6-2</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
+      <tr><td class="id">7</td><td>C6-3</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
+      <tr><td class="id">8</td><td>C6-3</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
+      <tr><td class="id">9</td><td>S3-1</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
+      <tr><td class="id">10</td><td>S3-1</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
+      <tr><td class="id">11</td><td>S3-2</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
+      <tr><td class="id">12</td><td>S3-2</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>2. Questions for the owner</h2>
+  <p>None open. The owner's answers of 2026-12-24 are D1&ndash;D16 in the ticket.</p>
+
+  <h2>3. P1 &mdash; Tools, flashing script, ESP32-C6 builds</h2>
+  <div class="fields">
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">not started</span></span></div>
+    <div class="field"><span class="k">Blocked by</span><span class="v"><span class="pill ok">None</span></span></div>
+  </div>
+  <p>The ESP-IDF tools for master are gone: <code>/workspaces/.espressif-master</code> no longer exists. The script goes into <code>tools/rtc_slow_cal_repro/</code> and is tested on C6-1 in P2.</p>
+  <ol class="tasks">
+    <li><span class="box"></span><span>Reinstall the tools for <code>esp32c6,esp32s3</code> with the <code>install.sh</code> of the PR branch. Check free disk space first: 38 GB on 2026-12-24.</span></li>
+    <li><span class="box"></span><span>Get <code>c67e414a1c</code> as a second working tree with its submodules, so the PR branch checkout stays as it is. Install any tool versions it needs.</span></li>
+    <li><span class="box"></span><span>Let <code>sweep.sh</code> build and flash per chip and per ESP-IDF version, each in its own build directory. The app source and <code>sdkconfig.defaults</code> don't change.</span></li>
+    <li><span class="box"></span><span>Write the flashing script. It waits for <code>/dev/ttyACM0</code> to appear, tries to reset the chip into download mode and flash, and repeats <b>with no time limit</b>. A board already in download mode (BOOT and RESET) is flashed at once. It must check the chip type, log every attempt, and exit on success.</span></li>
+    <li><span class="box"></span><span>After flashing, restart the chip through its watchdog, if esptool supports that on the chip. Otherwise the owner taps RESET.</span></li>
+    <li><span class="box"></span><span>Build stock and fix for the ESP32-C6 on <code>ad3eb0a3aa</code> and <code>c67e414a1c</code>.</span></li>
+    <li><span class="box"></span><span>Checks: four clean builds, neither the app nor ESP-IDF dirty; <code>CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_AFTER_WAKEUP</code> is on only in the fix builds; no other difference between the two <code>sdkconfig</code> files of a pair.</span></li>
+  </ol>
+
+  <h2>4. P2 &mdash; C6-1, two ESP-IDF versions</h2>
+  <div class="fields">
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">not started</span></span></div>
+    <div class="field"><span class="k">Blocked by</span><span class="v">P1</span></div>
+  </div>
+  <p>Runs 1&ndash;4. The new board's current firmware keeps USB awake, so the first flash should need no buttons. The later ones show whether the script can catch a sleeping board.</p>
+  <ol class="tasks">
+    <li><span class="box"></span><span>Start the capture before flashing, one log per board: <code>logs/&lt;date&gt;__fw8_&lt;board&gt;__uart.log</code>. Never merge logs.</span></li>
+    <li><span class="box"></span><span>Flash run 1. In the first minutes, check the boot banner (ESP-IDF version, mode, seed, windows), that lines arrive, that the board really light-sleeps (<code>k</code> and <code>s</code>), and that there are no resets.</span></li>
+    <li><span class="box"></span><span>After 130 min, start the flashing script for the next run. The capture keeps running while it waits. Repeat through run 4.</span></li>
+    <li><span class="box"></span><span>Record for each flash how it succeeded: caught by the script and after how long, or buttons. If the script never caught C6-1, ask for the buttons straight away on the other boards when the owner is there, and leave the script running when not.</span></li>
+    <li><span class="box"></span><span>Fit each run over minutes 10&ndash;120 (<code>--skip 600 --length 7200</code>), measured and with <code>--replay stock 0</code>. Fill in the run table.</span></li>
+    <li><span class="box"></span><span>Checks: four runs of at least 120 min with no reset inside the window. State the difference between <code>ad3eb0a3aa</code> and <code>c67e414a1c</code> for each build, next to the 3&ndash;16 ppm by which replay missed in October.</span></li>
+  </ol>
+
+  <h2>5. P3 &mdash; C6-2 and C6-3</h2>
+  <div class="fields">
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">not started</span></span></div>
+    <div class="field"><span class="k">Blocked by</span><span class="v">P2</span></div>
+  </div>
+  <p>Runs 5&ndash;8, same procedure. C6-2 starts with stock and C6-3 with fix.</p>
+  <ol class="tasks">
+    <li><span class="box"></span><span>Ask the owner to connect C6-2. Capture, flash, run and fit both builds.</span></li>
+    <li><span class="box"></span><span>The same for C6-3.</span></li>
+    <li><span class="box"></span><span>Checks: as in P2. Fill in the run table.</span></li>
+  </ol>
+
+  <h2>6. P4 &mdash; ESP32-C6 results and comment <span class="pill sm open">stop</span></h2>
+  <div class="fields">
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">not started</span></span></div>
+    <div class="field"><span class="k">Blocked by</span><span class="v">P3</span></div>
+  </div>
+  <ol class="tasks">
+    <li><span class="box"></span><span>Add a results section to the ticket: all ESP32-C6 runs next to October's, over the same window.</span></li>
+    <li><span class="box"></span><span>Draft the comment as <code>fw-0008_note_19248_c6_comment.md</code>: setup, both ESP-IDF versions, a result table with every board, and what differs from October. Bad results are included. No MAC addresses or private data.</span></li>
+    <li><span class="box"></span><span>Stop for the owner: review the draft, and post it to issue #19248 with the logs.</span></li>
+  </ol>
+
+  <h2>7. P5 &mdash; ESP32-S3 configuration, builds and bench check</h2>
+  <div class="fields">
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">not started</span></span></div>
+    <div class="field"><span class="k">Blocked by</span><span class="v">P1</span></div>
+  </div>
+  <p>Can be prepared while the ESP32-C6 runs go on. The bench check needs the UART adapter, so it waits until P3 is done.</p>
+  <ol class="tasks">
+    <li><span class="box"></span><span>Add an ESP32-S3 defaults file: the target, and only what the test needs from the C6 file (light sleep, internal RC, calibration before every sleep, 1 kHz tick, UART0 console). Everything else stays at the ESP32-S3 default, including both cores and 160 MHz.</span></li>
+    <li><span class="box"></span><span>Build stock and fix on <code>ad3eb0a3aa</code>. Look up how the PR code behaves on the ESP32-S3, which takes a different sleep path from the C6.</span></li>
+    <li><span class="box"></span><span>Ask the owner to connect S3-1, without its battery. UART0 is GPIO43 (TX) and GPIO44 (RX), on the external QWIIC socket according to LilyGO's pin map.</span></li>
+    <li><span class="box"></span><span>Run each build for about 10 min. Check the banner, that the board really light-sleeps, that both calibration readings and the die temperature are plausible, and that no windows overrun (<code>o</code>).</span></li>
+    <li><span class="box"></span><span>Checks: both builds run with no source change. If the source needs one, stop and ask the owner (D12).</span></li>
+  </ol>
+
+  <h2>8. P6 &mdash; S3-1 and S3-2</h2>
+  <div class="fields">
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">not started</span></span></div>
+    <div class="field"><span class="k">Blocked by</span><span class="v">P3, P5</span></div>
+  </div>
+  <p>Runs 9&ndash;12, same procedure. S3-1 starts with stock and S3-2 with fix.</p>
+  <ol class="tasks">
+    <li><span class="box"></span><span>Capture, flash, run and fit both builds on S3-1.</span></li>
+    <li><span class="box"></span><span>Ask the owner to connect S3-2, without its battery. The same again.</span></li>
+    <li><span class="box"></span><span>Checks: as in P2. Fill in the run table.</span></li>
+  </ol>
+
+  <h2>9. P7 &mdash; ESP32-S3 results and comment <span class="pill sm open">stop</span></h2>
+  <div class="fields">
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">not started</span></span></div>
+    <div class="field"><span class="k">Blocked by</span><span class="v">P4, P6</span></div>
+  </div>
+  <ol class="tasks">
+    <li><span class="box"></span><span>Add the ESP32-S3 results to the ticket. The workload is the same as on the C6, but the chip, the board and the core count differ: say so next to any comparison.</span></li>
+    <li><span class="box"></span><span>Draft the comment as <code>fw-0008_note_19248_s3_comment.md</code>, with the configuration used.</span></li>
+    <li><span class="box"></span><span>Update <code>tools/rtc_slow_cal_repro/README.md</code> for the ESP32-S3 and the flashing script.</span></li>
+    <li><span class="box"></span><span>Stop for the owner: review and post the comment, then close the ticket.</span></li>
+  </ol>
+
+  <h2>10. Verification</h2>
+  <ul class="checks">
+    <li><span class="box"></span><span>Every number in the ticket and the comments can be reproduced with <code>clock_drift.py</code> from a named log.</span></li>
+    <li><span class="box"></span><span>Stock and fix builds of a pair differ only in <code>CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_AFTER_WAKEUP</code>.</span></li>
+    <li><span class="box"></span><span>All 12 runs cover minutes 10&ndash;120 with no reset inside.</span></li>
+  </ul>
+
+  <h3>Explicitly not in this change</h3>
+  <ul>
+    <li>Everything in the ticket's &ldquo;Out of scope&rdquo;, and any push to GitHub without the owner asking.</li>
+  </ul>
+
+  <h2>Activity</h2>
+  <div class="log">
+    <div><div class="when">2026-12-24</div>Claude writes this plan from the owner's answers (D1&ndash;D16), the reproducer
+      at <code>ff0381a</code> and the October logs. Not started.</div>
+  </div>
+
+  <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,
+    <a href="fw-0007_plan_busy_pattern_replay.html">FW-7 replay plan</a>,
+    <a href="fw-0007_plan_min_slp_sweep.html">FW-7 sweep plan</a>, <code>tools/rtc_slow_cal_repro/</code>.</footer>
+</main>
+</body>
+</html>

@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Clock error with and without the PR #19250 fix on more chips</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tickets.css">
+</head>
+<body>
+<main>
+  <div class="eyebrow">Ticket FW-8 &middot; openthread-sleepy-sensor &middot; RTC_SLOW calibration, upstream</div>
+  <h1>Measure clock error with and without the PR #19250 fix on three new ESP32-C6 and two ESP32-S3 boards</h1>
+  <p class="lede">Every number posted for <a href="https://github.com/espressif/esp-idf/pull/19250">PR #19250</a> comes from one ESP32-C6. This ticket repeats the measurement on three
+    more ESP32-C6 and, for the first time, on two ESP32-S3, and posts the results to <a href="https://github.com/espressif/esp-idf/issues/19248">issue #19248</a>. Planned, not started.</p>
+
+  <div class="fields">
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">written 2026-12-24; planned; not started</span></span></div>
+    <div class="field"><span class="k">Triage</span><span class="v mono">enhancement, ready-for-agent</span></div>
+    <div class="field"><span class="k">Priority</span><span class="v">Medium</span></div>
+    <div class="field"><span class="k">Type</span><span class="v">Measurement</span></div>
+    <div class="field"><span class="k">Component</span><span class="v"><code>tools/rtc_slow_cal_repro/</code>, <code>esp-idf/</code> (PR branch)</span></div>
+    <div class="field"><span class="k">Reporter</span><span class="v">Alex Kasatkin</span></div>
+    <div class="field"><span class="k">Assignee</span><span class="v">Claude (builds, flashing, captures, analysis), Alex (boards, wiring, GitHub posts)</span></div>
+    <div class="field"><span class="k">Created</span><span class="v mono">2026-12-24</span></div>
+    <div class="field"><span class="k">Device impact</span><span class="v">None: the deployed sensor is not touched</span></div>
+    <div class="field"><span class="k">Plan</span><span class="v"><a href="fw-0008_plan_clock_error_more_chips.html">FW-8 plan</a></span></div>
+    <div class="field"><span class="k">Blocked by</span><span class="v"><span class="pill ok">None</span></span></div>
+  </div>
+
+  <div class="callout info">
+    <p><strong>Owner request, 2026-12-24.</strong> I got 3 new ESP32-C6 chips and 2 ESP32-S3 boards. I want to measure
+      the light sleep clock error before the fix proposed in PR #19250 and with the fix.</p>
+  </div>
+
+  <h2>1. Summary</h2>
+  <p>ESP-IDF calibrates RTC_SLOW on the way into light sleep, while the die is still warm, so <code>esp_timer</code> runs
+    fast. The PR adds <code>CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_AFTER_WAKEUP</code>, which calibrates right after wakeup instead. It is off by default, so &ldquo;before&rdquo;
+    (stock) and &ldquo;with the fix&rdquo; are the same ESP-IDF commit with the option off and on.</p>
+  <p><strong>Clock error</strong> is the rate error of the device's clock against the capture host's clock over a whole
+    run, in ppm; positive means the device runs fast (<code>GLOSSARY.md</code>). Each board gets one stock and one fix
+    run, and the first C6 also gets a pair on <code>c67e414a1c</code>, the ESP-IDF commit of the posted final-code check.</p>
+
+  <h2>2. Background</h2>
+  <h3>October 2026 results, one XIAO ESP32-C6</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Run</th><th>Posted</th><th>Minutes 10&ndash;120</th></tr></thead>
+    <tbody>
+      <tr><td class="id">Fix, measured, 10 h</td><td><span class="mono">+394.9</span> ppm in a 12 min check of the final code</td><td><span class="mono">+361</span> ppm (<span class="mono">+349</span> from minute 10 to the end)</td></tr>
+      <tr><td class="id">Fix, replayed from the 10 h run</td><td><span class="mono">+346</span> ppm</td><td><span class="mono">+359</span> ppm</td></tr>
+      <tr><td class="id">Stock, replayed from the 10 h run</td><td><span class="mono">+755</span> ppm</td><td><span class="mono">+750</span> ppm</td></tr>
+      <tr><td class="id">Stock, measured, 2 h</td><td><span class="mono">+751.7</span> ppm in a 17 min check of the final code</td><td><span class="mono">+729</span> ppm</td></tr>
+    </tbody>
+  </table></div>
+  <p>The last column was refitted on 2026-12-24 from the October logs, over the window this ticket uses. The two short
+    checks are separate runs of <code>c67e414a1c</code>. <b>Replay</b> recomputes stock and fix from the same sleeps,
+    because the app logs a calibration reading before and after every sleep. It was about 3 ppm off the measured value in
+    the 10 h run and about 16 ppm off in the 2 h stock run.</p>
+  <h3>Code versions</h3>
+  <ul>
+    <li><b>Test app:</b> <code>main/</code>, <code>CMakeLists.txt</code> and <code>sdkconfig.defaults</code> are identical to <code>4f5c67c</code>, the version linked in the issue. Only <code>sweep.sh</code> and <code>clock_drift.py</code> changed since.</li>
+    <li><b>ESP-IDF:</b> the posted final-code check used <code>c67e414a1c</code>. The PR head, <code>ad3eb0a3aa</code>, adds a merge of master: 455 commits. The fix is the same, but <code>esp_timer</code> and FreeRTOS files changed.</li>
+    <li><b>ESP32-S3:</b> we have no record of building or running the PR code on it. <code>sweep.sh</code> and <code>sdkconfig.defaults</code> are set up for the ESP32-C6 only.</li>
+  </ul>
+
+  <h2>3. Before and after</h2>
+  <div class="compare">
+    <div>
+      <h3>Now</h3>
+      <ul>
+        <li>One ESP32-C6 measured.</li>
+        <li>No ESP32-S3 data.</li>
+        <li>The PR head itself has not been measured.</li>
+      </ul>
+    </div>
+    <div>
+      <h3>After</h3>
+      <ul>
+        <li>Four ESP32-C6 and two ESP32-S3 measured, stock and fix.</li>
+        <li>The PR head is linked to the posted numbers by a pair of runs on the same chip.</li>
+        <li>Both result sets drafted as comments for the issue.</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>4. What does not change</h2>
+  <ul>
+    <li><strong>The test app and its ESP32-C6 configuration.</strong> Any change would break the comparison with the posted results.</li>
+    <li><strong>The workload.</strong> Log-uniform sleeps of 1 ms to 10 s from the same seed, and active windows of 10, 10, 200, 200 ms.</li>
+    <li><strong>The PR.</strong> This ticket measures it and does not edit it.</li>
+    <li><strong>The deployed sensor and the October board.</strong></li>
+  </ul>
+
+  <h2>5. Risks</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>ID</th><th>Risk</th><th>Evidence and mitigation</th></tr></thead>
+    <tbody>
+      <tr><td class="id">R1</td><td><strong>A sleeping board can't be flashed without buttons.</strong></td><td>Light sleep shuts off USB-Serial-JTAG, and the app is awake for about 200 ms at most. The flashing script keeps trying until it succeeds or the owner uses BOOT and RESET (D16). The finished run keeps logging meanwhile, so waiting costs time, not data.</td></tr>
+      <tr><td class="id">R2</td><td><strong>Room temperature moves between the two runs of a board.</strong></td><td>The starting build alternates from board to board, the die temperature is reported for every run, and replay compares both policies on the same sleeps.</td></tr>
+      <tr><td class="id">R3</td><td><strong>The test app misbehaves on the dual-core ESP32-S3.</strong></td><td>It was written for the single-core C6. P5 is a bench check before any long run. If the source needs a change, work stops for the owner (D12).</td></tr>
+      <tr><td class="id">R4</td><td><strong>T-Beam parts such as GPS, LoRa and the display warm the board.</strong></td><td>Accepted (D13): both builds see the same conditions. The battery is out, so charging adds no heat.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>6. Decisions</h2>
+  <p>All made by the owner on 2026-12-24.</p>
+  <div class="table-wrap"><table>
+    <thead><tr><th>ID</th><th>Question</th><th>Owner decision</th></tr></thead>
+    <tbody>
+      <tr><td class="id">D1</td><td>What is the result for?</td><td>Evidence for PR #19250 and issue #19248 that the fix works on several chips and a second chip family.</td></tr>
+      <tr><td class="id">D2</td><td>Which boards?</td><td>All five in one ticket, with the ESP32-C6 and ESP32-S3 in separate phases.</td></tr>
+      <tr><td class="id">D3</td><td>What does clock error mean?</td><td>The <code>esp_timer</code> rate error over the whole run, active windows included. Positive means fast.</td></tr>
+      <tr><td class="id">D4</td><td>Method?</td><td>Two real builds per board, with replay as a cross-check. Results must be comparable with those already posted in the issue.</td></tr>
+      <tr><td class="id">D5</td><td>Workload and app?</td><td>The October pattern on every board. On the ESP32-C6, the same test firmware too.</td></tr>
+      <tr><td class="id">D6</td><td>Temperature?</td><td>Room temperature, no heating; expected to be close to October.</td></tr>
+      <tr><td class="id">D7</td><td>ESP-IDF version?</td><td>The PR head, <code>ad3eb0a3aa</code>, for stock and fix.</td></tr>
+      <tr><td class="id">D8</td><td>Bench?</td><td>One USB-UART adapter, one board at a time. The ESP32-S3 boards are LilyGO T-Beam Supreme.</td></tr>
+      <tr><td class="id">D9</td><td>How is the PR head linked to the posted results?</td><td>An extra stock and fix pair on <code>c67e414a1c</code>, on the first new C6.</td></tr>
+      <tr><td class="id">D10</td><td>Run length and order?</td><td>130 min per run, fitted over minutes 10&ndash;120. The starting build alternates from board to board. October logs are refitted over the same window.</td></tr>
+      <tr><td class="id">D11</td><td>Pass criteria?</td><td>None. The new values are the result, whatever they are.</td></tr>
+      <tr><td class="id">D12</td><td>ESP32-S3 configuration?</td><td>Minimal and close to the ESP32-S3 defaults. The app source stays the same; if it needs a change, ask first.</td></tr>
+      <tr><td class="id">D13</td><td>T-Beam peripherals?</td><td>Left as they are. The 18650 battery is out and the board runs from USB.</td></tr>
+      <tr><td class="id">D14</td><td>Wiring?</td><td>The owner handles it.</td></tr>
+      <tr><td class="id">D15</td><td>Publishing?</td><td>Two comments on issue #19248, ESP32-C6 first, then ESP32-S3. Claude drafts, the owner posts.</td></tr>
+      <tr><td class="id">D16</td><td>Flashing?</td><td>A script watches for the board and flashes when it can, with no time limit, because the owner may be away at night. The owner presses buttons only if it hasn't succeeded.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>7. Scope and acceptance</h2>
+  <ul class="checks">
+    <li><span class="box"></span><span>C6-1, C6-2 and C6-3 each have a stock and a fix run on <code>ad3eb0a3aa</code>.</span></li>
+    <li><span class="box"></span><span>C6-1 also has a stock and a fix run on <code>c67e414a1c</code>.</span></li>
+    <li><span class="box"></span><span>S3-1 and S3-2 each have a stock and a fix run on <code>ad3eb0a3aa</code>.</span></li>
+    <li><span class="box"></span><span>For every run the ticket gives measured and replayed clock error over minutes 10&ndash;120, and die temperature as min, max and mean.</span></li>
+    <li><span class="box"></span><span>October's results over the same window are shown next to the ESP32-C6 results.</span></li>
+    <li><span class="box"></span><span>The ESP32-C6 and ESP32-S3 comments are drafted as notes, and the owner has posted them.</span></li>
+  </ul>
+
+  <h2>Out of scope</h2>
+  <ul>
+    <li>Changing the fix, or making it the default.</li>
+    <li>Other workloads, deliberate heating, and other chip families.</li>
+    <li>Clock error of the sensor firmware, which has its own fix (<a href="fw-0007_ticket_upstream_rtc_slow_cal.html">FW-7</a>).</li>
+  </ul>
+
+  <h2>Activity</h2>
+  <div class="log">
+    <div><div class="when">2026-12-24</div>Ticket written after a question round with the owner; D1&ndash;D16 decided. The
+      first ESP32-C6 (C6-1) is connected: USB on <code>/dev/ttyACM0</code>, UART adapter on <code>/dev/ttyUSB0</code>.
+      Nothing built or flashed yet.</div>
+  </div>
+
+  <footer>Related: <a href="fw-0008_plan_clock_error_more_chips.html">FW-8 plan</a>,
+    <a href="fw-0007_ticket_upstream_rtc_slow_cal.html">FW-7 ticket</a>,
+    <a href="fw-0007_plan_busy_pattern_replay.html">FW-7 replay plan</a>, <a href="https://github.com/espressif/esp-idf/issues/19248">issue #19248</a>, <a href="https://github.com/espressif/esp-idf/pull/19250">PR #19250</a>,
+    <code>tools/rtc_slow_cal_repro/README.md</code>.</footer>
+</main>
+</body>
+</html>
