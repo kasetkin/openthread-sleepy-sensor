@@ -45,7 +45,7 @@
     <thead><tr><th>Run</th><th>Board</th><th>ESP-IDF</th><th>Build</th><th>Boot (UTC)</th><th>Measured, ppm</th><th>Replayed stock / fix, ppm</th><th>Die &deg;C, min..max (mean)</th></tr></thead>
     <tbody>
       <tr><td class="id">1</td><td>C6-1</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td>2026-12-24 16:27:44</td><td>+384.1</td><td>+793.6 / +372.4</td><td>23.8..26.1 (25.0)</td></tr>
-      <tr><td class="id">2</td><td>C6-1</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td>2026-12-24 19:35:10</td><td></td><td></td><td></td></tr>
+      <tr><td class="id">2</td><td>C6-1</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td>2026-12-24 19:35:10</td><td>+789.0</td><td>+800.6 / +332.4</td><td>23.8..25.8 (24.3)</td></tr>
       <tr><td class="id">3</td><td>C6-1</td><td><code>c67e414a1c</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
       <tr><td class="id">4</td><td>C6-1</td><td><code>c67e414a1c</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
       <tr><td class="id">5</td><td>C6-2</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
@@ -80,7 +80,7 @@
 
   <h2>4. P2 &mdash; Flashing script, proven on a sleeping board</h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-24; <code>bee076a</code>; script works on hardware once the board is in download mode; run 2 running since 19:35:10 UTC</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Done</span> <span class="tag">2026-12-24; <code>bee076a</code>; verified on hardware; the script needs the owner to put the board in download mode</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P1</span></div>
   </div>
   <p>Run 2 (C6-1, stock) replaces run 1's sleeping firmware, which is the script's real test. The script goes into <code>tools/rtc_slow_cal_repro/</code>.</p>
@@ -88,9 +88,9 @@
     <li><span class="box done"></span><span>Write the flashing script. It waits for <code>/dev/ttyACM0</code> to appear, tries to reset the chip into download mode and flash, and repeats <b>with no time limit</b>. A board already in download mode (BOOT and RESET) is flashed at once. It must check the chip type, log every attempt, and exit on success.</span></li>
     <li><span class="box done"></span><span>After flashing, restart the chip through its watchdog, if esptool supports that on the chip. Otherwise the owner taps RESET.</span></li>
     <li><span class="box done"></span><span>Flash run 2 with it. The capture keeps running while it waits. Record how the flash succeeded: caught by the script and after how long, or buttons.</span></li>
-    <li><span class="box"></span><span>If the script never catches C6-1, ask for the buttons straight away on later flashes when the owner is there, and leave the script running when not.</span></li>
-    <li><span class="box"></span><span>Check, run and fit run 2 as in P1. Fill in the run table.</span></li>
-    <li><span class="box"></span><span>Checks: run 2 was flashed by the script, with or without buttons, and covers at least 120 min with no reset inside the window.</span></li>
+    <li><span class="box done"></span><span>If the script never catches C6-1, ask for the buttons straight away on later flashes when the owner is there, and leave the script running when not.</span></li>
+    <li><span class="box done"></span><span>Check, run and fit run 2 as in P1. Fill in the run table.</span></li>
+    <li><span class="box done"></span><span>Checks: run 2 was flashed by the script, with or without buttons, and covers at least 120 min with no reset inside the window.</span></li>
   </ol>
 
   <h2>5. P3 &mdash; Link to the posted results</h2>
@@ -216,6 +216,9 @@
       RESET it flashed at its first attempt, in about 2 s (19:34:30 UTC). The chip then stayed in download mode, as expected, and needed
       a second RESET tap. Run 2 boots at 19:35:10 UTC as <code>mode=stock</code> and light-sleeps, with no reset since. So on the ESP32-C6
       each change of firmware needs the owner twice: BOOT and RESET, then RESET alone.</div>
+    <div><div class="when">2026-12-24</div>P2 done. Run 2 (C6-1, stock) covers 130 min with no reset or window overrun. Over minutes 10&ndash;120, 5673 lines:
+      measured +789.0 ppm; replayed stock +800.6 ppm, 11.6 ppm above the measured value, and fix +332.4 ppm. The same log as run 1.
+      Minutes 10&ndash;74 and 74&ndash;120 give +792.9 and +794.2 ppm for stock, and +363.7 and +384.4 ppm for the fix in run 1.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,
