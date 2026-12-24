@@ -16,10 +16,12 @@
   <h1>Add uv and ruff to the dev container, and stop installing Python packages with pip</h1>
   <p class="lede">The project's Python tools should run through uv and be checked by ruff. Neither is installed today, and the container's post-create script puts the one third-party package the tools need into ESP-IDF's own Python environment with pip. This ticket installs both tools when the container is created, moves that dependency into the script that uses it, and adds a ruff config.</p>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">not started</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">planned 2026-12-24; not implemented</span></span></div>
+    <div class="field"><span class="k">Triage</span><span class="v mono">enhancement, ready-for-agent</span></div>
+    <div class="field"><span class="k">Plan</span><span class="v"><a href="tool-0002_plan_uv_ruff.html">P1&ndash;P4</a></span></div>
   </div>
   <div class="facts">
-    <span class="chip open">OPEN · not started</span>
+    <span class="chip open">OPEN · planned</span>
     <span class="chip">Created 2026-09-29</span>
     <span class="chip">Priority: low (tooling)</span>
     <span class="chip">Area: .devcontainer/, tools/</span>
@@ -32,6 +34,8 @@
     <a href="#questions">5 · Open questions</a>
     <a href="#done">6 · Done when</a>
     <a href="#refs">7 · References</a>
+    <a href="#decisions">8 · Decisions</a>
+    <a href="#activity">9 · Activity</a>
   </nav>
 </header>
 
@@ -44,6 +48,10 @@
     <li><strong>Optional:</strong> the ruff VS Code extension, and a headless browser for checking the HTML docs (§4).</li>
   </ul>
   <p>The rule itself: Python environments, installs and runs go through uv (<code>uv venv</code>, <code>uv pip</code>, <code>uv run</code>, <code>uvx</code>), linting and formatting go through ruff, and nothing uses pip.</p>
+</section>
+
+<section id="superseded">
+  <p class="note"><strong>Updated 2026-12-24.</strong> The <a href="tool-0002_plan_uv_ruff.html">plan</a> replaces the versions and code in §3, and §8 has the decisions. §4 is now <a href="tool-0003_ticket_render_check.html">TOOL-3</a>. The sections below are as written on 2026-09-29.</p>
 </section>
 
 <section id="now">
@@ -165,6 +173,28 @@ target-version = "py312"</pre>
     <div class="ref"><code>feedback_uv_ruff_not_pip.md</code><span>Claude memory note with the rule, 2026-09-28.</span></div>
     <div class="ref"><code>docs.astral.sh/uv/guides/scripts/</code><span>uv's inline script metadata and <code>uv run --script</code>.</span></div>
     <div class="ref"><code>docs.astral.sh/ruff/configuration/</code><span>The <code>ruff.toml</code> format.</span></div>
+  </div>
+</section>
+
+<section id="decisions">
+  <h2><span class="n">8</span>Decisions</h2>
+  <div class="tablewrap"><table>
+    <thead><tr><th>ID</th><th>Question</th><th>Owner decision</th></tr></thead>
+    <tbody>
+      <tr><td>D1</td><td>Which tool versions may be used?</td><td>2026-12-24: any tool may be upgraded to the latest stable version if needed. First check that the release is at least 5 days old and has no security problems. (First set at 7 days; the owner changed it to 5 the same day, as enough time for the community to catch major problems.)</td></tr>
+      <tr><td>D2</td><td>Which files does ruff cover?</td><td>2026-12-24: all Python scripts in the repository that we wrote, including <code>build.py</code> and <code>flash_and_monitor.py</code>. This widens §3 C and §6, which name only <code>tools/</code>.</td></tr>
+      <tr><td>D3</td><td>Is §4, page rendering, part of this ticket? (§5, question 5)</td><td>2026-12-24: no, it is <a href="tool-0003_ticket_render_check.html">TOOL-3</a>.</td></tr>
+      <tr><td>D4</td><td>For each ruff rule with findings: fix, or ignore? (§5, question 3)</td><td>2026-12-24: as proposed in the <a href="tool-0002_plan_uv_ruff.html">plan</a>, P2. Fix everything except EXE001 (shebang on a file that is not executable), which <code>ruff.toml</code> ignores.</td></tr>
+    </tbody>
+  </table></div>
+</section>
+
+<section id="activity">
+  <h2><span class="n">9</span>Activity</h2>
+  <div class="log">
+    <div><div class="when">2026-12-24</div>Plan written with phases P1&ndash;P4, approved by the owner. D1&ndash;D3 recorded, and TOOL-3 split out. Not implemented.</div>
+    <div><div class="when">2026-12-24</div>D1 amended by the owner: minimum release age 5 days instead of 7. The plan's pins are updated.</div>
+    <div><div class="when">2026-12-24</div>The owner accepts the proposed ruff triage: D4 recorded.</div>
   </div>
 </section>
 

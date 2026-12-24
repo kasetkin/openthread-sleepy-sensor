@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Render Check for HTML Docs</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=IBM+Plex+Sans+Condensed:wght@600;700&family=IBM+Plex+Mono:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="tickets.css">
+</head>
+<body>
+<main>
+  <div class="eyebrow">Ticket TOOL-3 · openthread-sleepy-sensor · HTML docs</div>
+  <h1>Check how the HTML docs render, with a headless browser</h1>
+  <p class="lede">The tickets, plans and reports in <code>docs/</code> are HTML, and they are handed over without anyone having seen them rendered. A small script would open each page in a headless browser and report layout and console problems. Split out of <a href="tool-0002_ticket_uv_ruff.html">TOOL-2</a> §4; not implemented.</p>
+
+  <div class="fields">
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">written 2026-12-24; not planned, not implemented</span></span></div>
+    <div class="field"><span class="k">Triage</span><span class="v mono">enhancement, ready-for-agent</span></div>
+    <div class="field"><span class="k">Priority</span><span class="v">Low</span></div>
+    <div class="field"><span class="k">Type</span><span class="v">Tooling</span></div>
+    <div class="field"><span class="k">Component</span><span class="v"><code>tools/render_check.py</code> (new)</span></div>
+    <div class="field"><span class="k">Reporter</span><span class="v">Alex Kasatkin</span></div>
+    <div class="field"><span class="k">Assignee</span><span class="v">Claude (implementation), Alex (decisions)</span></div>
+    <div class="field"><span class="k">Created</span><span class="v mono">2026-12-24</span></div>
+    <div class="field"><span class="k">Blocked by</span><span class="v"><a href="tool-0002_plan_uv_ruff.html">TOOL-2 P1</a> <span class="tag">installs uv</span></span></div>
+  </div>
+
+  <div class="callout info">
+    <p><strong>Owner request, 2026-12-24.</strong> Make page rendering its own ticket. Tools may be upgraded to the latest stable version, if that release is at least 5 days old (first set at 7, changed the same day) and has no security problems.</p>
+  </div>
+
+  <h2>1. Summary</h2>
+  <p><code>uv run --script tools/render_check.py docs/tickets_and_plans/&lt;page&gt;.html</code> opens each page given to it at phone width (390 px) and desktop width, in light and dark mode. It saves a screenshot of each combination and reports console errors and horizontal overflow of the page.</p>
+
+  <h2>2. Background</h2>
+  <ul>
+    <li><strong>Tool:</strong> Playwright with Chromium's <code>chrome-headless-shell</code> build, about 100 MB plus a few apt libraries.</li>
+    <li><strong>Version:</strong> 1.66.1 (released 2026-12-18) is the newest that met the owner's rule on 2026-12-24. OSV and Playwright's GitHub advisories list nothing for it. Repeat the check when implementing.</li>
+    <li><strong>Browser install:</strong> on first use, not in <code>setup.sh</code>, which would repeat the download at every rebuild for an occasional check: <code>uvx --from playwright==&lt;pin&gt; playwright install --with-deps --only-shell chromium</code>. The browser stays until the next rebuild.</li>
+    <li><strong>One pin:</strong> each Playwright release expects its own browser build, so the script and the install command must use the same version.</li>
+    <li><strong>Fonts:</strong> the pages load IBM Plex from Google Fonts. Offline, they fall back to local fonts, which is enough to check the layout. A failed font download must not count as a problem.</li>
+    <li><strong>Rejected:</strong> Ubuntu 24.04's <code>chromium</code> package is a snap, which doesn't run in the container. <code>wkhtmltoimage</code> has no CSS grid support. WeasyPrint targets print and runs no JavaScript.</li>
+  </ul>
+
+  <h2>3. What does not change</h2>
+  <ul>
+    <li><strong>The IDF Python environment.</strong> The script declares Playwright in its own header, as TOOL-2 does for paho-mqtt.</li>
+    <li><strong>Container creation time.</strong> Nothing is added to <code>setup.sh</code>.</li>
+  </ul>
+
+  <h2>4. Risks</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>ID</th><th>Risk</th><th>Evidence and mitigation</th></tr></thead>
+    <tbody>
+      <tr><td class="id">R1</td><td><strong>The script is run before the browser is installed.</strong></td><td>After every rebuild the browser is gone. The script detects this and prints the exact install command.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>5. Decisions</h2>
+  <div class="table-wrap"><table>
+    <thead><tr><th>ID</th><th>Question</th><th>Options</th><th>Owner decision</th></tr></thead>
+    <tbody>
+      <tr><td class="id">D1</td><td>Is page rendering part of TOOL-2?</td><td>(a) part of it (b) its own ticket</td><td>(b), 2026-12-24.</td></tr>
+      <tr><td class="id">D2</td><td>Which versions may be used?</td><td>&mdash;</td><td>2026-12-24: the rule in <a href="tool-0002_ticket_uv_ruff.html#decisions">TOOL-2 D1</a>.</td></tr>
+    </tbody>
+  </table></div>
+
+  <h2>6. Scope and acceptance</h2>
+  <ul class="checks">
+    <li><span class="box"></span><span>One command checks one or more pages at both widths and in both colour modes, and prints where the screenshots are.</span></li>
+    <li><span class="box"></span><span>A page with a console error or horizontal overflow is reported by name, width and mode, and the exit code is not 0. A test page with each fault shows this.</span></li>
+    <li><span class="box"></span><span>A clean page exits 0, also without internet access.</span></li>
+    <li><span class="box"></span><span>Without the browser, the script prints the install command instead of a stack trace.</span></li>
+    <li><span class="box"></span><span>The Playwright version is pinned in the script header and follows D2.</span></li>
+    <li><span class="box"></span><span>Every ticket and plan in <code>docs/tickets_and_plans/</code> is checked once, and the problems found are listed in Activity.</span></li>
+    <li><span class="box"></span><span><code>ruff check .</code> passes with the config from TOOL-2, if that is in place.</span></li>
+    <li><span class="box"></span><span><code>docs/agents/issue-tracker.md</code> says how to check a page.</span></li>
+  </ul>
+
+  <h2>Out of scope</h2>
+  <ul>
+    <li>Fixing the layout problems it finds in existing pages.</li>
+    <li>Running it in the pre-commit hook or in CI.</li>
+    <li>Comparing screenshots with earlier ones.</li>
+  </ul>
+
+  <h2>Activity</h2>
+  <div class="log">
+    <div><div class="when">2026-12-24</div>Ticket written from TOOL-2 §4 at <code>5f4b520</code>, at the owner's request. Not planned, not implemented.</div>
+    <div><div class="when">2026-12-24</div>The owner's minimum release age is now 5 days, so the version is 1.66.1.</div>
+  </div>
+
+  <footer>Related: <a href="tool-0002_ticket_uv_ruff.html">TOOL-2 ticket</a>, <a href="tool-0002_plan_uv_ruff.html">TOOL-2 plan</a>.</footer>
+</main>
+</body>
+</html>
