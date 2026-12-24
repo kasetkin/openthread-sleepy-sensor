@@ -16,7 +16,7 @@
     new firmware. The ESP32-S3 work starts only when they are finished (D17).</p>
 
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-24; P1 started; no open questions</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-24; P1 done, P2 in progress; no open questions</span></span></div>
     <div class="field"><span class="k">Type</span><span class="v">Measurement plan</span></div>
     <div class="field"><span class="k">Ticket</span><span class="v"><a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a></span></div>
     <div class="field"><span class="k">Author</span><span class="v">Claude</span></div>
@@ -80,12 +80,12 @@
 
   <h2>4. P2 &mdash; Flashing script, proven on a sleeping board</h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">not started</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-24; <code>bee076a</code>; script tested with a faked board only; run 2 not flashed, the script waits for the buttons</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P1</span></div>
   </div>
   <p>Run 2 (C6-1, stock) replaces run 1's sleeping firmware, which is the script's real test. The script goes into <code>tools/rtc_slow_cal_repro/</code>.</p>
   <ol class="tasks">
-    <li><span class="box"></span><span>Write the flashing script. It waits for <code>/dev/ttyACM0</code> to appear, tries to reset the chip into download mode and flash, and repeats <b>with no time limit</b>. A board already in download mode (BOOT and RESET) is flashed at once. It must check the chip type, log every attempt, and exit on success.</span></li>
+    <li><span class="box done"></span><span>Write the flashing script. It waits for <code>/dev/ttyACM0</code> to appear, tries to reset the chip into download mode and flash, and repeats <b>with no time limit</b>. A board already in download mode (BOOT and RESET) is flashed at once. It must check the chip type, log every attempt, and exit on success.</span></li>
     <li><span class="box"></span><span>After flashing, restart the chip through its watchdog, if esptool supports that on the chip. Otherwise the owner taps RESET.</span></li>
     <li><span class="box"></span><span>Flash run 2 with it. The capture keeps running while it waits. Record how the flash succeeded: caught by the script and after how long, or buttons.</span></li>
     <li><span class="box"></span><span>If the script never catches C6-1, ask for the buttons straight away on later flashes when the owner is there, and leave the script running when not.</span></li>
@@ -200,6 +200,18 @@
     <div><div class="when">2026-12-24</div>P1 done. Run 1 (C6-1, fix) covers 130 min with no reset or window overrun. Over minutes 10&ndash;120, 5669 lines:
       measured +384.1 ppm; replayed stock +793.6 and fix +372.4 ppm, so replay is 11.7 ppm below the measured value. Log:
       <code>logs/2026-12-24__fw8_c6-1__uart.log</code>.</div>
+    <div><div class="when">2026-12-24</div>P2, first part. <code>flash_when_awake.py</code> written (<code>bee076a</code>), with 8 tests on a faked
+      board. It waits in sysfs for the port, because the <code>/dev</code> node stays in the container when the board is gone, and it uses
+      esptool's own USB reset sequence without the first two 0.1&nbsp;s waits. Started at 18:42:11 UTC for run 2 (C6-1, stock); its log is
+      <code>logs/2026-12-24__fw8_c6-1__flash_run2.log</code>. <b>Not flashed yet:</b> the port has not appeared once, so there has been no
+      attempt (10 min, until 18:52 UTC). Run 1's log shows why it is hard: ESP-IDF switches the USB pads off in every light sleep, and the app is never awake
+      for longer than about 430&nbsp;ms at a time (400&nbsp;ms or more 177 times in 2 h 15 min), in which the host would have to detect
+      the board from scratch. The script keeps waiting.</div>
+    <div><div class="when">2026-12-24</div>Restart after flashing: the USB reset is a core reset, which does not sample the strapping pins
+      again, so a chip put into download mode with the buttons can stay there (<a href="https://docs.espressif.com/projects/esptool/en/latest/esp32c6/esptool/advanced-options.html">esptool
+      documentation</a>). esptool 5.7.0 has no watchdog reset for the ESP32-C6. After BOOT and RESET, the owner therefore has to tap RESET once
+      more when the script asks for it. A board that the script itself reset into download mode should restart alone; that is not verified on
+      hardware.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,
