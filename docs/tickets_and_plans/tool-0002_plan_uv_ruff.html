@@ -15,7 +15,7 @@
   <p class="lede">The order of work for <a href="tool-0002_ticket_uv_ruff.html">ticket TOOL-2</a>. The Python tools move from pip to uv first, then ruff is configured and its findings are triaged and fixed. One container rebuild at the end proves the result. Nothing here changes the firmware.</p>
 
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">written 2026-12-24; Q1 answered, Q2 open; not implemented</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">written 2026-12-24; Q1&ndash;Q2 answered; not implemented</span></span></div>
     <div class="field"><span class="k">Type</span><span class="v">Implementation plan</span></div>
     <div class="field"><span class="k">Ticket</span><span class="v"><a href="tool-0002_ticket_uv_ruff.html"><code>tool-0002_ticket_uv_ruff.html</code></a> (TOOL-2)</span></div>
     <div class="field"><span class="k">Author</span><span class="v">Claude</span></div>
@@ -52,7 +52,7 @@
     <thead><tr><th>ID</th><th>Question</th><th>Recommendation</th><th>Blocks</th></tr></thead>
     <tbody>
       <tr><td class="id">Q1</td><td>For each ruff rule with findings: fix, or ignore? P2 produces the up-to-date list.</td><td><span class="pill sm ok">Answered</span> 2026-12-24: "accept the proposed ruff fixes". The table in P2 applies (ticket D4).</td><td>P3</td></tr>
-      <tr><td class="id">Q2</td><td>Is <code>ota_push.py</code> ever run on the host instead of in the container?</td><td><span class="pill sm open">Open</span> Assume it might be: the README says the machine that runs it needs uv. If yes, P4 also checks it on the host.</td><td>Nothing</td></tr>
+      <tr><td class="id">Q2</td><td>Is <code>ota_push.py</code> ever run on the host instead of in the container?</td><td><span class="pill sm ok">Answered</span> 2026-12-24: yes (ticket D5). The host needs uv from P1 on, and P4 also checks the script there.</td><td>Nothing</td></tr>
     </tbody>
   </table></div>
 
@@ -88,7 +88,7 @@ There is no "already installed" test, unlike in the ticket: it would skip a chan
 # requires-python = "&gt;=3.12"
 # dependencies = ["paho-mqtt==2.2.0"]
 # ///</pre></span></li>
-    <li><span class="box"></span><span>README, OTA section: say that the machine running <code>ota_push.py</code> needs uv, and that uv supplies the dependency.</span></li>
+    <li><span class="box"></span><span>README, OTA section: say that the machine running <code>ota_push.py</code>, host or container, needs uv, that uv supplies the dependency, and how to install uv on the host. Tell the owner when P1 lands: the host shares this checkout, so from then on <code>tools/ota_push.py</code> fails there until uv is installed. Until then, <code>python3 tools/ota_push.py</code> still works on a host whose Python has paho-mqtt.</span></li>
     <li><span class="box"></span><span>Run the new install lines in the current container, so P2 has ruff. Leave the paho-mqtt already in the IDF environment alone: the rebuild removes it.</span></li>
     <li><span class="box"></span><span>Checks: <code>uv --version</code> and <code>ruff --version</code> print the pins, also through <code>bash -c</code>. <code>tools/ota_push.py --help</code> and <code>tools/mqtt_broker_log.py --help</code> work when run directly. <code>uv run --script tools/rtc_slow_cal_repro/clock_drift.py --help</code> works. The unit tests pass (40 on 2026-12-24, 2 of them skipped because their raw export is not in git).</span></li>
   </ol>
@@ -150,7 +150,7 @@ target-version = "py312"
     <li><span class="box"></span><span>Checks: <code>python3 -c "import paho"</code> fails, and <code>git config core.hooksPath</code> prints <code>.githooks</code>.</span></li>
     <li><span class="box"></span><span>Checks: <code>ruff check .</code> exits 0, the unit tests pass, and <code>python3 build.py</code> builds the firmware.</span></li>
     <li><span class="box"></span><span>Checks: <code>tools/mqtt_broker_log.py record</code> connects to the broker and receives log lines.</span></li>
-    <li><span class="box"></span><span>Stop for the owner: agree on a real <code>tools/ota_push.py</code> run, either staging or <code>--clear</code>. It changes retained messages on the broker, and staging offers the device an update. If Q2 is yes, run it on the host too.</span></li>
+    <li><span class="box"></span><span>Stop for the owner: agree on a real <code>tools/ota_push.py</code> run, either staging or <code>--clear</code>. It changes retained messages on the broker, and staging offers the device an update. On the host, the owner installs uv (a version that meets D1) and runs <code>tools/ota_push.py --help</code>, then does the real run from there.</span></li>
   </ol>
 
   <h2>7. Verification</h2>
@@ -173,6 +173,7 @@ target-version = "py312"
     <div><div class="when">2026-12-24</div>Claude reads ticket TOOL-2 at <code>5f4b520</code> and writes this plan. The owner approved the four phases. Trial runs used temporary copies of uv, ruff and the two paho scripts, outside the repo. Q1&ndash;Q2 open. Not implemented.</div>
     <div><div class="when">2026-12-24</div>The owner changes the minimum release age in D1 from 7 to 5 days. Pins move to uv 0.14.0 and ruff 0.17.8, and the trial runs were repeated with them: same results.</div>
     <div><div class="when">2026-12-24</div>The owner accepts the proposed ruff triage: Q1 is answered and becomes the ticket's D4. P2 now stops only for findings the table does not cover.</div>
+    <div><div class="when">2026-12-24</div>Q2 answered: the owner runs <code>ota_push.py</code> on the host (ticket D5). P1 and P4 now cover the host.</div>
   </div>
 
   <footer>Related: <a href="tool-0002_ticket_uv_ruff.html">TOOL-2 ticket</a>, <a href="tool-0003_ticket_render_check.html">TOOL-3 ticket</a>, <code>.devcontainer/setup.sh</code>, <code>tools/</code>.</footer>

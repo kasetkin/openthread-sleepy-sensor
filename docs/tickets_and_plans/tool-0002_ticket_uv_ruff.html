@@ -185,6 +185,7 @@ target-version = "py312"</pre>
       <tr><td>D2</td><td>Which files does ruff cover?</td><td>2026-12-24: all Python scripts in the repository that we wrote, including <code>build.py</code> and <code>flash_and_monitor.py</code>. This widens §3 C and §6, which name only <code>tools/</code>.</td></tr>
       <tr><td>D3</td><td>Is §4, page rendering, part of this ticket? (§5, question 5)</td><td>2026-12-24: no, it is <a href="tool-0003_ticket_render_check.html">TOOL-3</a>.</td></tr>
       <tr><td>D4</td><td>For each ruff rule with findings: fix, or ignore? (§5, question 3)</td><td>2026-12-24: as proposed in the <a href="tool-0002_plan_uv_ruff.html">plan</a>, P2. Fix everything except EXE001 (shebang on a file that is not executable), which <code>ruff.toml</code> ignores.</td></tr>
+      <tr><td>D5</td><td>Is <code>ota_push.py</code> ever run on the host? (§5, question 4)</td><td>2026-12-24: yes. The host needs uv too, and the README says so.</td></tr>
     </tbody>
   </table></div>
 </section>
@@ -195,6 +196,7 @@ target-version = "py312"</pre>
     <div><div class="when">2026-12-24</div>Plan written with phases P1&ndash;P4, approved by the owner. D1&ndash;D3 recorded, and TOOL-3 split out. Not implemented.</div>
     <div><div class="when">2026-12-24</div>D1 amended by the owner: minimum release age 5 days instead of 7. The plan's pins are updated.</div>
     <div><div class="when">2026-12-24</div>The owner accepts the proposed ruff triage: D4 recorded.</div>
+    <div><div class="when">2026-12-24</div>D5 recorded: the owner runs <code>ota_push.py</code> on the host.</div>
   </div>
 </section>
 
