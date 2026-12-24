@@ -16,7 +16,7 @@
     new firmware. The ESP32-S3 work starts only when they are finished (D17).</p>
 
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-24; P1 done, P2 in progress; no open questions</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-24; P1 and P2 done, P3 in progress; no open questions</span></span></div>
     <div class="field"><span class="k">Type</span><span class="v">Measurement plan</span></div>
     <div class="field"><span class="k">Ticket</span><span class="v"><a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a></span></div>
     <div class="field"><span class="k">Author</span><span class="v">Claude</span></div>
@@ -95,13 +95,13 @@
 
   <h2>5. P3 &mdash; Link to the posted results</h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">not started</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-24; both builds done; the script waits to flash run 3; nothing flashed yet</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P2</span></div>
   </div>
   <p>Runs 3 and 4: stock, then fix on <code>c67e414a1c</code>, still on C6-1 (D9).</p>
   <ol class="tasks">
-    <li><span class="box"></span><span>Get <code>c67e414a1c</code> as a second working tree with its submodules, so the PR branch checkout stays as it is. Install any tool versions it needs.</span></li>
-    <li><span class="box"></span><span>Build stock and fix on it, with the same build checks as in P1.</span></li>
+    <li><span class="box done"></span><span>Get <code>c67e414a1c</code> as a second working tree with its submodules, so the PR branch checkout stays as it is. Install any tool versions it needs.</span></li>
+    <li><span class="box done"></span><span>Build stock and fix on it, with the same build checks as in P1.</span></li>
     <li><span class="box"></span><span>Flash with the script, run and fit both builds. Record how each flash succeeded. Fill in the run table.</span></li>
     <li><span class="box"></span><span>Checks: as in P1 for both runs. State the difference between <code>ad3eb0a3aa</code> and <code>c67e414a1c</code> for each build, next to the 3&ndash;16 ppm by which replay missed in October.</span></li>
   </ol>
@@ -219,6 +219,18 @@
     <div><div class="when">2026-12-24</div>P2 done. Run 2 (C6-1, stock) covers 130 min with no reset or window overrun. Over minutes 10&ndash;120, 5673 lines:
       measured +789.0 ppm; replayed stock +800.6 ppm, 11.6 ppm above the measured value, and fix +332.4 ppm. The same log as run 1.
       Minutes 10&ndash;74 and 74&ndash;120 give +792.9 and +794.2 ppm for stock, and +363.7 and +384.4 ppm for the fix in run 1.</div>
+    <div><div class="when">2026-12-24</div>P3, first part. <code>c67e414a1c</code> is a separate local clone, <code>/workspaces/esp-idf-c67e414a1c</code>, with its
+      submodules at the recorded commits; the PR branch checkout is unchanged. No tools had to be installed: its <code>tools.json</code> and
+      Python requirements are identical to those of <code>ad3eb0a3aa</code>, which still builds. Built: stock and fix for the ESP32-C6, app
+      <code>e4141d8</code> (same app source as runs 1 and 2), ESP-IDF <code>v6.1-dev-8448-gc67e414a1c</code>. Their <code>sdkconfig</code> files
+      differ only in <code>CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_AFTER_WAKEUP</code>, and each has the same options and values as its
+      <code>ad3eb0a3aa</code> counterpart; only the place of the Sleep Config section differs. So runs 1&ndash;2 and 3&ndash;4 differ in
+      ESP-IDF code, not in configuration. <code>ad3eb0a3aa</code> has 455 more commits. In the files compared (sleep, PM, PMU and
+      <code>esp_timer</code> code), two changes reach the ESP32-C6: two PMU sleep bias bits are now written together, and
+      <code>esp_timer</code> handles its timer list differently. Whether they affect the clock error is not known.</div>
+    <div><div class="when">2026-12-24</div><code>flash_when_awake.py</code> started at 21:48:21 UTC for run 3 (C6-1, stock on
+      <code>c67e414a1c</code>); its log is <code>logs/2026-12-24__fw8_c6-1__flash_run3.log</code>. <b>Not flashed yet:</b> it needs BOOT and
+      RESET, then RESET alone when it asks for it. The UART capture keeps running.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,
