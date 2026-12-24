@@ -104,7 +104,10 @@ Workflow:
 
 1. **Stage** (build machine): `tools/ota_push.py --device <device_id>` publishes the retained
    manifest + image (version is read from the .bin's `esp_app_desc_t`; the device id is
-   printed in the boot log as `MQTT device_id:`).
+   printed in the boot log as `MQTT device_id:`). The script runs through
+   [uv](https://docs.astral.sh/uv/), which supplies its one dependency, paho-mqtt. The dev
+   container has uv; to stage from the host, install it there first:
+   `curl -LsSf https://astral.sh/uv/0.14.0/install.sh | sh`.
 2. **Install** (Home Assistant): the device advertises an MQTT `update` entity, so HA shows
    "Update available" with an **Install** button; the click publishes a retained install
    command the sleeping device picks up on its next wake. (Bench shortcut: `--install`.)

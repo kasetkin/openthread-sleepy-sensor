@@ -39,9 +39,13 @@ cat > ~/.vscode-server/data/Machine/settings.json <<EOF
 }
 EOF
 
-# Python deps of the project's own scripts that the IDF python env lacks
-# (tools/ota_push.py). Installed into the IDF env, which is `python3` on PATH.
-python -m pip install --quiet paho-mqtt
-
 # Pre-commit hook: refuses values from secrets.yaml and updates the ticket board
 git -C "$(dirname "$0")/.." config core.hooksPath .githooks
+
+# uv + ruff for the project's Python tools: never pip, never the IDF env.
+# Pins: at least 5 days old and no known security problem (ticket TOOL-2, D1).
+UV_VERSION=0.14.0
+RUFF_VERSION=0.17.8
+curl -LsSf "https://astral.sh/uv/${UV_VERSION}/install.sh" \
+  | env UV_INSTALL_DIR=/usr/local/bin UV_NO_MODIFY_PATH=1 sh
+UV_TOOL_BIN_DIR=/usr/local/bin uv tool install "ruff==${RUFF_VERSION}"

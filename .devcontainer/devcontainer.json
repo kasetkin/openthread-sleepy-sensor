@@ -26,7 +26,8 @@
       "extensions": [
         "espressif.esp-idf-extension",
         "ms-vscode.cpptools",
-        "anthropic.claude-code"
+        "anthropic.claude-code",
+        "charliermarsh.ruff"
       ],
       "settings": {
         "idf.espIdfPath": "/opt/esp/idf",

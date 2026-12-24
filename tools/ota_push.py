@@ -1,4 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["paho-mqtt==2.2.0"]
+# ///
 """Stage an MQTT OTA update for the openthread-sleepy-sensor firmware.
 
 The image is staged as N retained CHUNK messages (`<id>/ota/image/<n>`), each small enough

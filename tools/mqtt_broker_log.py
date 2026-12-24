@@ -1,4 +1,8 @@
-#!/usr/bin/env python3
+#!/usr/bin/env -S uv run --script
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["paho-mqtt==2.2.0"]
+# ///
 """Capture the MQTT broker's log and extract the lines about one device.
 
 Mosquitto keeps no log history reachable over MQTT: `$SYS/broker/log/#` only delivers lines
