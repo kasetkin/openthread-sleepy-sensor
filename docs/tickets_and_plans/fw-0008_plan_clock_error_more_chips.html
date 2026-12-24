@@ -44,7 +44,7 @@
   <div class="table-wrap"><table>
     <thead><tr><th>Run</th><th>Board</th><th>ESP-IDF</th><th>Build</th><th>Boot (UTC)</th><th>Measured, ppm</th><th>Replayed stock / fix, ppm</th><th>Die &deg;C, min..max (mean)</th></tr></thead>
     <tbody>
-      <tr><td class="id">1</td><td>C6-1</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td>2026-12-24 16:27:44</td><td></td><td></td><td></td></tr>
+      <tr><td class="id">1</td><td>C6-1</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td>2026-12-24 16:27:44</td><td>+384.1</td><td>+793.6 / +372.4</td><td>23.8..26.1 (25.0)</td></tr>
       <tr><td class="id">2</td><td>C6-1</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
       <tr><td class="id">3</td><td>C6-1</td><td><code>c67e414a1c</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
       <tr><td class="id">4</td><td>C6-1</td><td><code>c67e414a1c</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
@@ -64,7 +64,7 @@
 
   <h2>3. P1 &mdash; First ESP32-C6 run on the PR head</h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-24; run 1 flashed, not booted: C6-1 needs a RESET tap</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Done</span> <span class="tag">2026-12-24; <code>0973305</code>; verified on hardware</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v"><span class="pill ok">None</span></span></div>
   </div>
   <p>From no toolchain to one fitted run: run 1 (C6-1, fix). The ESP-IDF tools for master are gone: <code>/workspaces/.espressif-master</code> no longer exists. The new board's current firmware keeps USB awake, so this flash should need no buttons.</p>
@@ -73,9 +73,9 @@
     <li><span class="box done"></span><span>Let <code>sweep.sh</code> build and flash per chip and per ESP-IDF version, each in its own build directory; October's build directories stay. Its <code>status</code> fit becomes minutes 10&ndash;120 (now 10&ndash;70). The app source and <code>sdkconfig.defaults</code> don't change.</span></li>
     <li><span class="box done"></span><span>Build stock and fix for the ESP32-C6 on <code>ad3eb0a3aa</code>. Neither the app nor ESP-IDF may be dirty, and the two <code>sdkconfig</code> files may differ only in <code>CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_AFTER_WAKEUP</code>.</span></li>
     <li><span class="box done"></span><span>Start the capture before flashing, one log per board: <code>logs/&lt;date&gt;__fw8_&lt;board&gt;__uart.log</code>. Never merge logs.</span></li>
-    <li><span class="box"></span><span>Flash run 1. In the first minutes, check the boot banner (ESP-IDF version, mode, seed, windows), that lines arrive, that the board really light-sleeps (<code>k</code> and <code>s</code>), and that there are no resets.</span></li>
-    <li><span class="box"></span><span>After 130 min, fit minutes 10&ndash;120 (<code>--skip 600 --length 7200</code>), measured and with <code>--replay stock 0</code>. Fill in the run table. Leave the board and the capture running: P2 needs a sleeping board.</span></li>
-    <li><span class="box"></span><span>Checks: run 1 covers at least 120 min with no reset inside the window.</span></li>
+    <li><span class="box done"></span><span>Flash run 1. In the first minutes, check the boot banner (ESP-IDF version, mode, seed, windows), that lines arrive, that the board really light-sleeps (<code>k</code> and <code>s</code>), and that there are no resets.</span></li>
+    <li><span class="box done"></span><span>After 130 min, fit minutes 10&ndash;120 (<code>--skip 600 --length 7200</code>), measured and with <code>--replay stock 0</code>. Fill in the run table. Leave the board and the capture running: P2 needs a sleeping board.</span></li>
+    <li><span class="box done"></span><span>Checks: run 1 covers at least 120 min with no reset inside the window.</span></li>
   </ol>
 
   <h2>4. P2 &mdash; Flashing script, proven on a sleeping board</h2>
@@ -197,6 +197,9 @@
       make the port disappear. The owner has to tap RESET, without BOOT. The same applies to P2's restart step. The capture is running.</div>
     <div><div class="when">2026-12-24</div>The owner taps RESET; run 1 boots at 16:27:44 UTC and light-sleeps, with no reset since. The owner
       also postpones all ESP32-S3 work until the ESP32-C6 part is finished (D17): P6 is now blocked by P5.</div>
+    <div><div class="when">2026-12-24</div>P1 done. Run 1 (C6-1, fix) covers 130 min with no reset or window overrun. Over minutes 10&ndash;120, 5669 lines:
+      measured +384.1 ppm; replayed stock +793.6 and fix +372.4 ppm, so replay is 11.7 ppm below the measured value. Log:
+      <code>logs/2026-12-24__fw8_c6-1__uart.log</code>.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,
