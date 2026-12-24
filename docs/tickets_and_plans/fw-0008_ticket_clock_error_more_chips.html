@@ -98,7 +98,7 @@
     <tbody>
       <tr><td class="id">R1</td><td><strong>A sleeping board can't be flashed without buttons.</strong></td><td>Light sleep shuts off USB-Serial-JTAG, and the app is awake for about 200 ms at most. The flashing script keeps trying until it succeeds or the owner uses BOOT and RESET (D16). The finished run keeps logging meanwhile, so waiting costs time, not data.</td></tr>
       <tr><td class="id">R2</td><td><strong>Room temperature moves between the two runs of a board.</strong></td><td>The starting build alternates from board to board, the die temperature is reported for every run, and replay compares both policies on the same sleeps.</td></tr>
-      <tr><td class="id">R3</td><td><strong>The test app misbehaves on the dual-core ESP32-S3.</strong></td><td>It was written for the single-core C6. P5 is a bench check before any long run. If the source needs a change, work stops for the owner (D12).</td></tr>
+      <tr><td class="id">R3</td><td><strong>The test app misbehaves on the dual-core ESP32-S3.</strong></td><td>It was written for the single-core C6. P7 starts with a bench check before any long run. If the source needs a change, work stops for the owner (D12).</td></tr>
       <tr><td class="id">R4</td><td><strong>T-Beam parts such as GPS, LoRa and the display warm the board.</strong></td><td>Accepted (D13): both builds see the same conditions. The battery is out, so charging adds no heat.</td></tr>
     </tbody>
   </table></div>
@@ -149,6 +149,8 @@
     <div><div class="when">2026-12-24</div>Ticket written after a question round with the owner; D1&ndash;D16 decided. The
       first ESP32-C6 (C6-1) is connected: USB on <code>/dev/ttyACM0</code>, UART adapter on <code>/dev/ttyUSB0</code>.
       Nothing built or flashed yet.</div>
+    <div><div class="when">2026-12-24</div>Plan phases re-sliced, now P1&ndash;P8. R3 points to P7. Scope and decisions
+      unchanged.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_plan_clock_error_more_chips.html">FW-8 plan</a>,
