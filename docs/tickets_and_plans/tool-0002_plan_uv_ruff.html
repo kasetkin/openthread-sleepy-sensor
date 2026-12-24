@@ -15,7 +15,7 @@
   <p class="lede">The order of work for <a href="tool-0002_ticket_uv_ruff.html">ticket TOOL-2</a>. The Python tools move from pip to uv first, then ruff is configured and its findings are triaged and fixed. One container rebuild at the end proves the result. Nothing here changes the firmware.</p>
 
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">written 2026-12-24; P1&ndash;P3 done; P4 waits for the owner</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Done</span> <span class="tag">2026-12-24; real <code>ota_push.py</code> run and host check waived by the owner (ticket D6)</span></span></div>
     <div class="field"><span class="k">Type</span><span class="v">Implementation plan</span></div>
     <div class="field"><span class="k">Ticket</span><span class="v"><a href="tool-0002_ticket_uv_ruff.html"><code>tool-0002_ticket_uv_ruff.html</code></a> (TOOL-2)</span></div>
     <div class="field"><span class="k">Author</span><span class="v">Claude</span></div>
@@ -143,7 +143,7 @@ target-version = "py312"
 
   <h2>6. P4 &mdash; verify in a rebuilt container <span class="pill sm open">stop</span></h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">container checks passed 2026-12-24; <code>ota_push.py</code> run and host check wait for the owner</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Done</span> <span class="tag">2026-12-24; container checks passed, real <code>ota_push.py</code> run and host check waived (ticket D6)</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P1</span></div>
   </div>
   <p>Only a new container shows that <code>setup.sh</code> works from nothing and that the IDF environment stays clean. A rebuild ends the running session, so the owner starts it.</p>
@@ -153,7 +153,7 @@ target-version = "py312"
     <li><span class="box done"></span><span>Checks: <code>python3 -c "import paho"</code> fails, and <code>git config core.hooksPath</code> prints <code>.githooks</code>.</span></li>
     <li><span class="box done"></span><span>Checks: the unit tests pass, and <code>python3 build.py</code> builds the firmware.</span></li>
     <li><span class="box done"></span><span>Checks: <code>tools/mqtt_broker_log.py record</code> connects to the broker and receives log lines.</span></li>
-    <li><span class="box"></span><span>Stop for the owner: agree on a real <code>tools/ota_push.py</code> run, either staging or <code>--clear</code>. It changes retained messages on the broker, and staging offers the device an update. On the host, the owner installs uv (a version that meets D1) and runs <code>tools/ota_push.py --help</code>, then does the real run from there.</span></li>
+    <li><span class="box"></span><span><b>Waived, not run (ticket D6).</b> Stop for the owner: agree on a real <code>tools/ota_push.py</code> run, either staging or <code>--clear</code>. It changes retained messages on the broker, and staging offers the device an update. On the host, the owner installs uv (a version that meets D1) and runs <code>tools/ota_push.py --help</code>, then does the real run from there.</span></li>
   </ol>
   <p><b>As run (2026-12-24).</b> In the container created at 13:50 UTC: both pins print, the IDF environment has no paho-mqtt, the hook path is set, the tests pass (40, 2 skipped) and <code>python3 build.py</code> builds (not flashed). The recorder connected and received broker log lines during a 60-second run. <code>tools/ota_push.py --help</code> works in the container.</p>
 
@@ -162,7 +162,7 @@ target-version = "py312"
     <li><span class="box done"></span><span>P1: both paho scripts start through uv, and nothing in the repo calls pip.</span></li>
     <li><span class="box done"></span><span>P2: ruff covers exactly our tracked Python files, and every finding is covered by D4 or a later decision.</span></li>
     <li><span class="box done"></span><span>P3: <code>ruff check .</code> exits 0 and the tests pass.</span></li>
-    <li><span class="box"></span><span>P4: the container and script items of the ticket's "Done when" list hold in the rebuilt container.</span></li>
+    <li><span class="box done"></span><span>P4: the container and script items of the ticket's "Done when" list hold in the rebuilt container, except the real <code>ota_push.py</code> run, which was waived (ticket D6).</span></li>
   </ul>
 
   <h3>Explicitly not in this change</h3>
@@ -180,6 +180,7 @@ target-version = "py312"
     <div><div class="when">2026-12-24</div>Q2 answered: the owner runs <code>ota_push.py</code> on the host (ticket D5). P1 and P4 now cover the host.</div>
     <div><div class="when">2026-12-24</div>P1 done (f68b38e). The owner wants to rebuild now, so P4 is blocked only by P1, and the ruff editor extension moved from P2 to P1.</div>
     <div><div class="when">2026-12-24</div>Container rebuilt, and its P4 checks pass. P2 (af0c417) and P3 (7e77387) done. Left in P4: a real <code>ota_push.py</code> run, and uv on the host.</div>
+    <div><div class="when">2026-12-24</div>The owner accepts P4 as done without those two checks, because the device is switched off (ticket D6).</div>
   </div>
 
   <footer>Related: <a href="tool-0002_ticket_uv_ruff.html">TOOL-2 ticket</a>, <a href="tool-0003_ticket_render_check.html">TOOL-3 ticket</a>, <code>.devcontainer/setup.sh</code>, <code>tools/</code>.</footer>
