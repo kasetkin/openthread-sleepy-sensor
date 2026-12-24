@@ -582,7 +582,8 @@ def cmd_matrix(args) -> None:
             width = max(len(c) for _, cells in texts for c in cells + labels) + 2
             label_width = max(len(label) for label, _ in texts) + 2
             print(f"   -- {what}")
-            print(f"   {'prev \\ timed':{label_width}}" + "".join(f"{lab:>{width}}" for lab in labels))
+            corner = "prev \\ timed"
+            print(f"   {corner:{label_width}}" + "".join(f"{lab:>{width}}" for lab in labels))
             for label, cells in texts:
                 print(f"   {label:{label_width}}" + "".join(f"{c:>{width}}" for c in cells))
         print()

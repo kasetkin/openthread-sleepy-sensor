@@ -133,7 +133,7 @@ def clear_stale(client: mqtt.Client, device: str, keep: set[str]) -> dict[str, b
     what was retained beforehand, device-owned topics included."""
     retained = collect_retained_ota_topics(client, device)
     for topic in sorted(retained.keys() - keep):
-        if topic.endswith("/ota/installed") or topic.endswith("/ota/status"):
+        if topic.endswith(("/ota/installed", "/ota/status")):
             continue  # device-owned topics, not staging artifacts
         publish_retained(client, topic, None, f"(cleared) {topic}", quiet=True)
         print(f"  cleared stale retained: {topic}")
@@ -185,7 +185,7 @@ def main() -> None:
     secrets = read_secrets(args.secrets)
     t = {name: f"{args.device}/ota/{name}" for name in
          ("manifest", "install", "installed", "status")}
-    chunk_topic = lambda n: f"{args.device}/ota/image/{n}"  # noqa: E731
+    chunk_topic = lambda n: f"{args.device}/ota/image/{n}"
 
     client = connect(secrets)
     try:

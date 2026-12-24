@@ -40,6 +40,7 @@ import statistics
 from bisect import bisect_left, bisect_right
 from collections import namedtuple
 from datetime import datetime, timedelta
+from itertools import pairwise
 
 # HA's two non-value states. Neither is parseable as a float and neither means "no change".
 NOT_A_NUMBER = ("unavailable", "unknown")
@@ -99,7 +100,7 @@ Bootstrap = namedtuple("Bootstrap", "slope sigma half_width low high confidence 
 
 def parse_timestamp(text):
     """HA's ISO-8601-with-Z stamp -> timezone-aware datetime."""
-    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+    return datetime.fromisoformat(text)
 
 
 def open_export(path):
@@ -342,7 +343,7 @@ def dwell_weighted_mean(samples, max_dwell_s=MAX_HOLD_S):
     """
     weighted = 0.0
     total_s = 0.0
-    for (stamp, value), (next_stamp, _) in zip(samples, samples[1:]):
+    for (stamp, value), (next_stamp, _) in pairwise(samples):
         dwell_s = (next_stamp - stamp).total_seconds()
         if not 0.0 < dwell_s < max_dwell_s:
             continue

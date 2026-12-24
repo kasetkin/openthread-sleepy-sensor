@@ -302,7 +302,7 @@ def check_guards(export, window, phases, lp, safeguard, findings_extras):
     add("heater increments", len(increments) >= MIN_HEATER_INCREMENTS, False,
         f"{len(increments)} increment(s); below {MIN_HEATER_INCREMENTS} the heater LP period "
         f"rests on a single interval, and below 2 there is none")
-    periods, spread = heater_interval_spread(increments)
+    _periods, spread = heater_interval_spread(increments)
     add("heater interval spread", spread <= HEATER_INTERVAL_TOLERANCE, True,
         f"max deviation {spread * 100:.2f} % from the median interval"
         + ("" if spread <= HEATER_INTERVAL_TOLERANCE

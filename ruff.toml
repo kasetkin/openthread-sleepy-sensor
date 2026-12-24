@@ -4,3 +4,8 @@ target-version = "py312"
 [per-file-target-version]
 # Shared upstream; its header promises Python 3.10
 "tools/rtc_slow_cal_repro/clock_drift.py" = "py310"
+
+[lint]
+extend-ignore = [
+  "EXE001", # shebang on a non-executable file: these scripts are run as `python3 file.py`
+]

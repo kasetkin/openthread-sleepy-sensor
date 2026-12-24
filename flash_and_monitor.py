@@ -67,7 +67,7 @@ def flash(build_dir: str, port: str, baud: int) -> bool:
         "@flash_args",
     ]
     print(f"[monitor] flashing from {build_dir} ...", file=sys.stderr)
-    return subprocess.run(cmd, cwd=build_dir).returncode == 0
+    return subprocess.run(cmd, cwd=build_dir, check=False).returncode == 0
 
 
 def reset_into_app(ser: serial.Serial) -> None:

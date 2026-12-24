@@ -14,13 +14,13 @@ import os
 import random
 import tempfile
 import unittest
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import battery_power_from_history as bp
 import ha_history as hh
 
 PREFIX = "sensor.test_device_"
-EPOCH = datetime(2026, 9, 1, tzinfo=timezone.utc)
+EPOCH = datetime(2026, 9, 1, tzinfo=UTC)
 
 
 def write_rows(path, rows, with_entity_column=True):

@@ -29,7 +29,7 @@ def main() -> int:
     project_dir = os.path.dirname(os.path.abspath(__file__))
     cmd = [sys.executable, idf_py, "build"]
     print(f"[build] {' '.join(cmd)} (in {project_dir})", file=sys.stderr)
-    return subprocess.run(cmd, cwd=project_dir).returncode
+    return subprocess.run(cmd, cwd=project_dir, check=False).returncode
 
 
 if __name__ == "__main__":

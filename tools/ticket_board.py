@@ -24,7 +24,7 @@ GROUPS = (
 NAME = re.compile(r"^(fw|tool)-(\d{4})_(ticket|plan)_\w+\.html$")
 # Not C++ attributes, which tickets quote.
 PLACEHOLDER = re.compile(r"\[\[(?!\s|maybe_unused|nodiscard|noreturn|fallthrough|deprecated|likely|unlikely)")
-COMMENT = re.compile(r"<!--.*?-->", re.S)
+COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 
 HEAD = """<!doctype html>
 <html lang="en">
@@ -96,7 +96,7 @@ def parse(pages):
         if "<style" in text:
             problems.append(f"{name}: inline <style>; use tickets.css")
         body = COMMENT.sub("", text)
-        eyebrow = re.search(r'<div class="eyebrow">(.*?)</div>', body, re.S)
+        eyebrow = re.search(r'<div class="eyebrow">(.*?)</div>', body, re.DOTALL)
         if not eyebrow or not re.search(rf"\b{ticket_id}\b", eyebrow[1]):
             problems.append(f"{name}: the eyebrow must name {ticket_id}")
         for link in re.findall(r'(?:href|src)="([^"#:?]+)(?:#[^"]*)?"', body):
@@ -108,8 +108,8 @@ def parse(pages):
         if key in tickets:
             problems.append(f"{name}: {ticket_id} is already {tickets[key]['name']}")
             continue
-        title = re.search(r"<title>(.*?)</title>", body, re.S)
-        status = re.search(r'<span class="k">Status</span>.*?<span class="pill[^"]*">(.*?)</span>', body, re.S)
+        title = re.search(r"<title>(.*?)</title>", body, re.DOTALL)
+        status = re.search(r'<span class="k">Status</span>.*?<span class="pill[^"]*">(.*?)</span>', body, re.DOTALL)
         if not title or not title[1].strip():
             problems.append(f"{name}: no <title>")
         if not status or status[1].strip() not in STATUSES:

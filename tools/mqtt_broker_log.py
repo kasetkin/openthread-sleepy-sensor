@@ -39,7 +39,7 @@ import ast
 import re
 import sys
 import time
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 import ota_push
@@ -56,11 +56,11 @@ CONNECTED = re.compile(r"New client connected from (\S+):(\d+) as (\S+) ")
 ESP32_ID = re.compile(r"^ESP32_[0-9a-fA-F]{6}$")
 SUBSCRIBE = re.compile(r"^(\S+) \d+ (\S+)$")
 BROKER_WIDE = re.compile(r"Saving in-memory database|mosquitto version|Opening ipv|Config loaded"
-                         r"|exiting|Terminating|restart", re.I)
+                         r"|exiting|Terminating|restart", re.IGNORECASE)
 
 
 def utc_now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%f")[:-3] + "Z"
 
 
 def default_client_id(device: str) -> str:
@@ -119,13 +119,13 @@ def parse_raw(lines) -> list[tuple[datetime, str]]:
     pending: list[tuple[str, str]] = []  # legacy lines seen before the first date anchor
 
     def legacy_dt(t: str) -> datetime:
-        return datetime.combine(day, datetime.strptime(t, "%H:%M:%S.%f").time(), timezone.utc)
+        return datetime.combine(day, datetime.strptime(t, "%H:%M:%S.%f").time(), UTC)
 
     for line in lines:
         line = line.rstrip("\n")
         m = ISO_TS.match(line)
         if m:
-            events.append((datetime.fromisoformat(m.group(1)).replace(tzinfo=timezone.utc), m.group(2)))
+            events.append((datetime.fromisoformat(m.group(1)).replace(tzinfo=UTC), m.group(2)))
             continue
         m = LEGACY_TS.match(line)
         if not m:
@@ -135,14 +135,14 @@ def parse_raw(lines) -> list[tuple[datetime, str]]:
         if lm:
             # Re-anchor the date on every broker line: its local timestamp minus the whole-hour
             # offset between broker local time and our UTC receive time.
-            broker = datetime.strptime(lm.group(2), "%Y-%m-%d %H:%M:%S").replace(tzinfo=timezone.utc)
+            broker = datetime.strptime(lm.group(2), "%Y-%m-%d %H:%M:%S").replace(tzinfo=UTC)
             recv = datetime.strptime(t, "%H:%M:%S.%f")
             skew = (broker - broker.replace(hour=recv.hour, minute=recv.minute, second=recv.second)).total_seconds()
             offset_h = round((skew % 86400) / 3600) % 24
             if offset_h > 12:
                 offset_h -= 24
             utc_est = broker - timedelta(hours=offset_h)
-            cand = datetime.combine(utc_est.date(), recv.time(), timezone.utc)
+            cand = datetime.combine(utc_est.date(), recv.time(), UTC)
             if cand - utc_est > HALF_DAY:
                 cand -= DAY
             elif utc_est - cand > HALF_DAY:
@@ -156,7 +156,7 @@ def parse_raw(lines) -> list[tuple[datetime, str]]:
                     ptime = datetime.strptime(pt, "%H:%M:%S.%f").time()
                     if ptime > nxt and (datetime.combine(d, ptime) - datetime.combine(d, nxt)) > HALF_DAY:
                         d -= DAY
-                    back.append((datetime.combine(d, ptime, timezone.utc), prest))
+                    back.append((datetime.combine(d, ptime, UTC), prest))
                     nxt = ptime
                 events.extend(reversed(back))
                 pending.clear()
@@ -232,7 +232,7 @@ def format_events(events, device: str, client_ids: set[str], since: datetime | N
 
 def parse_when(text: str) -> datetime:
     dt = datetime.fromisoformat(text.strip().replace(" ", "T"))
-    return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+    return dt.replace(tzinfo=UTC) if dt.tzinfo is None else dt.astimezone(UTC)
 
 
 def extract(args: argparse.Namespace) -> None:
@@ -243,9 +243,9 @@ def extract(args: argparse.Namespace) -> None:
     last = lines[-1][:24] if lines else "-"
     header = [
         f"# MQTT broker log for {' / '.join(sorted(client_ids))} / {args.device}, {first} → {last}",
-        f"# Source: tools/mqtt_broker_log.py extract from {args.raw.name}"
-        f" (since {fmt_ts(args.since) if args.since else 'start of recording'}"
-        f"{', until ' + fmt_ts(args.until) if args.until else ''}).",
+        (f"# Source: tools/mqtt_broker_log.py extract from {args.raw.name}"
+         f" (since {fmt_ts(args.since) if args.since else 'start of recording'}"
+         f"{', until ' + fmt_ts(args.until) if args.until else ''})."),
         "#   Recorder subscribed to $SYS/broker/log/# plus <device_id>/state, /ota/#, /cfg/#; timestamps are",
         "#   its receive time in UTC. DEBUG lines (CONNACK, PUBLISH, PUBACK) never reach the log topic;",
         "#   ota/image/* payloads are not recorded (the -ota client's SUBSCRIBE lines show chunk progress).",

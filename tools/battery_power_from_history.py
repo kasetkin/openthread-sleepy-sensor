@@ -59,6 +59,7 @@ re-run dwell-weighted, gives 594.8 uA against the script's 594.6.
 import argparse
 import statistics
 from collections import namedtuple
+from itertools import pairwise
 
 from ha_history import MAX_HOLD_S, load_series, weighted_least_squares_slope
 from power_model import PACK_CAPACITY_MAH, PACK_NOMINAL_VOLTAGE
@@ -98,7 +99,7 @@ def etalon_soc(mv):
         return float(BATTERY_CURVE[0][1])
     if mv >= BATTERY_CURVE[-1][0]:
         return float(BATTERY_CURVE[-1][1])
-    for (lo_mv, lo_pct), (hi_mv, hi_pct) in zip(BATTERY_CURVE, BATTERY_CURVE[1:]):
+    for (lo_mv, lo_pct), (hi_mv, hi_pct) in pairwise(BATTERY_CURVE):
         if lo_mv <= mv <= hi_mv:
             return lo_pct + (mv - lo_mv) * (hi_pct - lo_pct) / (hi_mv - lo_mv)
 
@@ -127,8 +128,8 @@ def dwell_weights(hours, max_dwell_h=MAX_DWELL_H):
     """
     if len(hours) < 2:
         return [1.0] * len(hours)
-    gaps = [min(b - a, max_dwell_h) for a, b in zip(hours, hours[1:])]
-    gaps = [gap if gap > 0.0 else 0.0 for gap in gaps]
+    gaps = [min(b - a, max_dwell_h) for a, b in pairwise(hours)]
+    gaps = [max(0.0, gap) for gap in gaps]
     positive = [gap for gap in gaps if gap > 0.0]
     return gaps + [statistics.median(positive) if positive else 1.0]
 

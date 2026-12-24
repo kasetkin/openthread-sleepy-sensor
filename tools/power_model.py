@@ -39,6 +39,7 @@ directly comparable with a decay measurement.
 """
 import argparse
 from collections import namedtuple
+from itertools import pairwise
 
 # Per-cycle awake-phase durations (seconds) and currents (mA), current conditions (6 dBm TX).
 # Sources: 2026-08-05 5-phase breakdown + radio_tx_time/radio_rx_time (see memory above).
@@ -81,7 +82,7 @@ def tx_current_ma(tx_power_dbm=None):
         return points[0][1]
     if dbm >= points[-1][0]:
         return points[-1][1]
-    for (lo_dbm, lo_ma), (hi_dbm, hi_ma) in zip(points, points[1:]):
+    for (lo_dbm, lo_ma), (hi_dbm, hi_ma) in pairwise(points):
         if lo_dbm <= dbm <= hi_dbm:
             return lo_ma + (dbm - lo_dbm) * (hi_ma - lo_ma) / (hi_dbm - lo_dbm)
 
@@ -108,7 +109,7 @@ def tx_current_mw_basis_ma(tx_power_dbm=None):
     if dbm >= points[-1][0]:
         return points[-1][1]
     milliwatts = 10.0 ** (dbm / 10.0)
-    for (lo_dbm, lo_ma), (hi_dbm, hi_ma) in zip(points, points[1:]):
+    for (lo_dbm, lo_ma), (hi_dbm, hi_ma) in pairwise(points):
         if lo_dbm <= dbm <= hi_dbm:
             lo_mw = 10.0 ** (lo_dbm / 10.0)
             hi_mw = 10.0 ** (hi_dbm / 10.0)
