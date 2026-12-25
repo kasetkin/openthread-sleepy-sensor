@@ -16,7 +16,7 @@
     more ESP32-C6 and, for the first time, on two ESP32-S3, and posts the results to <a href="https://github.com/espressif/esp-idf/issues/19248">issue #19248</a>.</p>
 
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-24; P1 running</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-25; P1&ndash;P4 done; P5 waits for the owner</span></span></div>
     <div class="field"><span class="k">Triage</span><span class="v mono">enhancement, ready-for-agent</span></div>
     <div class="field"><span class="k">Priority</span><span class="v">Medium</span></div>
     <div class="field"><span class="k">Type</span><span class="v">Measurement</span></div>
@@ -130,11 +130,11 @@
 
   <h2>7. Scope and acceptance</h2>
   <ul class="checks">
-    <li><span class="box"></span><span>C6-1, C6-2 and C6-3 each have a stock and a fix run on <code>ad3eb0a3aa</code>.</span></li>
-    <li><span class="box"></span><span>C6-1 also has a stock and a fix run on <code>c67e414a1c</code>.</span></li>
+    <li><span class="box done"></span><span>C6-1, C6-2 and C6-3 each have a stock and a fix run on <code>ad3eb0a3aa</code>.</span></li>
+    <li><span class="box done"></span><span>C6-1 also has a stock and a fix run on <code>c67e414a1c</code>.</span></li>
     <li><span class="box"></span><span>S3-1 and S3-2 each have a stock and a fix run on <code>ad3eb0a3aa</code>.</span></li>
     <li><span class="box"></span><span>For every run the ticket gives measured and replayed clock error over minutes 10&ndash;120, and die temperature as min, max and mean.</span></li>
-    <li><span class="box"></span><span>October's results over the same window are shown next to the ESP32-C6 results.</span></li>
+    <li><span class="box done"></span><span>October's results over the same window are shown next to the ESP32-C6 results.</span></li>
     <li><span class="box"></span><span>The ESP32-C6 and ESP32-S3 comments are drafted as notes, and the owner has posted them.</span></li>
   </ul>
 
@@ -143,6 +143,39 @@
     <li>Changing the fix, or making it the default.</li>
     <li>Other workloads, deliberate heating, and other chip families.</li>
     <li>Clock error of the sensor firmware, which has its own fix (<a href="fw-0007_ticket_upstream_rtc_slow_cal.html">FW-7</a>).</li>
+  </ul>
+
+  <h2>8. Results: ESP32-C6</h2>
+  <p>Eight runs of 130 min on 2026-12-24 and 2026-12-25, none with a reset or window overrun. All values cover minutes 10&ndash;120.
+    <b>The fix removes 51&ndash;52 % of the clock error on every new board</b>; it removed 50 % on the October board.</p>
+  <h3>Measured clock error, ppm</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Board</th><th>ESP-IDF</th><th>Stock</th><th>Fix</th><th>Difference</th><th>Removed</th></tr></thead>
+    <tbody>
+      <tr><td class="id">C6-1</td><td><code>ad3eb0a3aa</code></td><td>+789.0</td><td>+384.1</td><td>404.9</td><td>51 %</td></tr>
+      <tr><td class="id">C6-1</td><td><code>c67e414a1c</code></td><td>+788.0</td><td>+378.5</td><td>409.5</td><td>52 %</td></tr>
+      <tr><td class="id">C6-2</td><td><code>ad3eb0a3aa</code></td><td>+746.1</td><td>+358.2</td><td>387.9</td><td>52 %</td></tr>
+      <tr><td class="id">C6-3</td><td><code>ad3eb0a3aa</code></td><td>+835.9</td><td>+409.6</td><td>426.3</td><td>51 %</td></tr>
+      <tr><td class="id">October</td><td><code>5f666735c6</code></td><td>+729.3</td><td>+361.3</td><td>368.0</td><td>50 %</td></tr>
+    </tbody>
+  </table></div>
+  <h3>Replay and die temperature</h3>
+  <div class="table-wrap"><table>
+    <thead><tr><th>Board</th><th>ESP-IDF</th><th>Replayed stock / fix from the stock run, ppm</th><th>Replayed stock / fix from the fix run, ppm</th><th>Die, stock run, &deg;C, min..max (mean)</th><th>Die, fix run, &deg;C, min..max (mean)</th></tr></thead>
+    <tbody>
+      <tr><td class="id">C6-1</td><td><code>ad3eb0a3aa</code></td><td>+800.6 / +332.4</td><td>+793.6 / +372.4</td><td>23.8..25.8 (24.3)</td><td>23.8..26.1 (25.0)</td></tr>
+      <tr><td class="id">C6-1</td><td><code>c67e414a1c</code></td><td>+810.7 / +392.1</td><td>+790.7 / +391.5</td><td>23.8..26.8 (25.3)</td><td>24.8..26.8 (25.8)</td></tr>
+      <tr><td class="id">C6-2</td><td><code>ad3eb0a3aa</code></td><td>+739.4 / +367.7</td><td>+738.0 / +340.9</td><td>23.8..26.8 (24.9)</td><td>23.8..26.8 (24.9)</td></tr>
+      <tr><td class="id">C6-3</td><td><code>ad3eb0a3aa</code></td><td>+821.4 / +402.6</td><td>+817.4 / +420.7</td><td>24.4..27.4 (25.5)</td><td>24.4..27.3 (25.6)</td></tr>
+      <tr><td class="id">October</td><td><code>5f666735c6</code></td><td>+744.8 / +348.5</td><td>+750.1 / +358.5</td><td>24.0..26.0 (24.6)</td><td>22.8..27.0 (23.6)</td></tr>
+    </tbody>
+  </table></div>
+  <ul>
+    <li><b>October</b> is the 2 h stock run and the 10 h fix run, refitted on 2026-12-25 over the same minutes. They ran on
+      <code>5f666735c6</code>, an earlier commit of the PR, with its threshold set to 0, which equals the final code.</li>
+    <li><b>ESP-IDF version:</b> on C6-1, <code>ad3eb0a3aa</code> is 1.0 ppm (stock) and 5.6 ppm (fix) above <code>c67e414a1c</code>. No effect is visible.</li>
+    <li><b>Variation within a run:</b> minutes 10&ndash;74 and 74&ndash;120 differ by up to 41 ppm (C6-2, stock). It occurs with both builds; the cause is not known.</li>
+    <li><b>Replay</b> of the build that really ran misses the measured value by 7&ndash;23 ppm, against 3&ndash;16 ppm in October.</li>
   </ul>
 
   <h2>Activity</h2>
@@ -154,6 +187,8 @@
       unchanged.</div>
     <div><div class="when">2026-12-24</div>P1 started: run 1 is being captured on C6-1. D17 added: no ESP32-S3 work until the
       ESP32-C6 part is finished.</div>
+    <div><div class="when">2026-12-25</div>All eight ESP32-C6 runs are done (P1&ndash;P4); results in section 8. The comment for issue #19248 is drafted in
+      <code>fw-0008_note_19248_c6_comment.md</code> and waits for the owner's review.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_plan_clock_error_more_chips.html">FW-8 plan</a>,

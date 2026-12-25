@@ -51,7 +51,7 @@
       <tr><td class="id">5</td><td>C6-2</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td>2026-12-25 09:42:15</td><td>+746.1</td><td>+739.4 / +367.7</td><td>23.8..26.8 (24.9)</td></tr>
       <tr><td class="id">6</td><td>C6-2</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td>2026-12-25 14:42:48</td><td>+358.2</td><td>+738.0 / +340.9</td><td>23.8..26.8 (24.9)</td></tr>
       <tr><td class="id">7</td><td>C6-3</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td>2026-12-25 17:09:22</td><td>+409.6</td><td>+817.4 / +420.7</td><td>24.4..27.3 (25.6)</td></tr>
-      <tr><td class="id">8</td><td>C6-3</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td>2026-12-25 19:50:18</td><td></td><td></td><td></td></tr>
+      <tr><td class="id">8</td><td>C6-3</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td>2026-12-25 19:50:18</td><td>+835.9</td><td>+821.4 / +402.6</td><td>24.4..27.4 (25.5)</td></tr>
       <tr><td class="id">9</td><td>S3-1</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
       <tr><td class="id">10</td><td>S3-1</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
       <tr><td class="id">11</td><td>S3-2</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
@@ -108,24 +108,24 @@
 
   <h2>6. P4 &mdash; C6-2 and C6-3</h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-25; runs 5&ndash;7 done; run 8 running</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Done</span> <span class="tag">2026-12-25; runs 5&ndash;8 verified on hardware</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P3 <span class="tag">one bench</span></span></div>
   </div>
   <p>Runs 5&ndash;8 on <code>ad3eb0a3aa</code>, same procedure. C6-2 starts with stock and C6-3 with fix.</p>
   <ol class="tasks">
     <li><span class="box done"></span><span>Ask the owner to connect C6-2. Capture, flash, run and fit both builds.</span></li>
-    <li><span class="box"></span><span>The same for C6-3.</span></li>
-    <li><span class="box"></span><span>Checks: as in P1 for all four runs. Fill in the run table.</span></li>
+    <li><span class="box done"></span><span>The same for C6-3.</span></li>
+    <li><span class="box done"></span><span>Checks: as in P1 for all four runs. Fill in the run table.</span></li>
   </ol>
 
   <h2>7. P5 &mdash; ESP32-C6 results and comment <span class="pill sm open">stop</span></h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">not started</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-25; draft ready; waits for the owner</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P4</span></div>
   </div>
   <ol class="tasks">
-    <li><span class="box"></span><span>Add a results section to the ticket: all ESP32-C6 runs next to October's, over the same window.</span></li>
-    <li><span class="box"></span><span>Draft the comment as <code>fw-0008_note_19248_c6_comment.md</code>: setup, both ESP-IDF versions, a result table with every board, and what differs from October. Bad results are included. No MAC addresses or private data.</span></li>
+    <li><span class="box done"></span><span>Add a results section to the ticket: all ESP32-C6 runs next to October's, over the same window.</span></li>
+    <li><span class="box done"></span><span>Draft the comment as <code>fw-0008_note_19248_c6_comment.md</code>: setup, both ESP-IDF versions, a result table with every board, and what differs from October. Bad results are included. No MAC addresses or private data.</span></li>
     <li><span class="box"></span><span>Stop for the owner: review the draft, and post it to issue #19248 with the logs.</span></li>
   </ol>
 
@@ -273,6 +273,13 @@
       flash run 8 (stock) since 19:20:01 UTC; its log is <code>logs/2026-12-25__fw8_c6-3__flash_run8.log</code>.</div>
     <div><div class="when">2026-12-25</div>Run 8 (C6-3, stock) flashed at 19:49:37 UTC, the same way as run 7 and on the same chip. After a RESET tap it boots at
       19:50:18 UTC as <code>mode=stock</code> and light-sleeps. Same log as run 7.</div>
+    <div><div class="when">2026-12-25</div>P4 done. Run 8 (C6-3, stock): 130 min, no reset or window overrun. Over minutes 10&ndash;120, 5673 lines: measured
+      +835.9 ppm; replayed stock +821.4 ppm, 14.5 ppm below the measured value, and fix +402.6 ppm. Minutes 10&ndash;74 and 74&ndash;120 give
+      +852.5 and +820.4 ppm. <b>C6-3, stock to fix:</b> +835.9 to +409.6 ppm, 51 % of the clock error removed. The capture is stopped.</div>
+    <div><div class="when">2026-12-25</div>P5 started. The ticket has the ESP32-C6 results, and the comment is drafted in
+      <code>fw-0008_note_19248_c6_comment.md</code>. The <code>clock_drift.py</code> of <code>4f5c67c</code>, the public version, gives the same
+      eight measured values. The three UART logs contain no MAC addresses; copies to attach are in
+      <code>logs/issue_19248_attachments/</code>. Waiting for the owner to review and post.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,
