@@ -108,7 +108,7 @@
 
   <h2>6. P4 &mdash; C6-2 and C6-3</h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-25; run 5 done; run 6 waits for flashing</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-25; run 5 done; paused before run 6</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P3 <span class="tag">one bench</span></span></div>
   </div>
   <p>Runs 5&ndash;8 on <code>ad3eb0a3aa</code>, same procedure. C6-2 starts with stock and C6-3 with fix.</p>
@@ -253,6 +253,10 @@
       Minutes 10&ndash;74 and 74&ndash;120 give +735.8 and +776.4 ppm: 40.6 ppm apart, more than in runs 1&ndash;4 (up to 30 ppm). The cause
       is not known. The script waits to flash run 6 (fix) since 11:52:52 UTC; its log is
       <code>logs/2026-12-25__fw8_c6-2__flash_run6.log</code>.</div>
+    <div><div class="when">2026-12-25</div>Paused by the owner, who disconnected C6-2 at 12:05:11 UTC, after run 5 was complete. <b>Run 6 is not flashed</b>; C6-2
+      still has the stock build. The capture and the flashing script are stopped. To continue: connect C6-2 (USB, UART TX and GND), start the
+      capture on <code>logs/2026-12-25__fw8_c6-2__uart.log</code> again (it appends), then start <code>flash_when_awake.py</code> with the
+      <code>ad3eb0a3aa</code> fix build.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,
