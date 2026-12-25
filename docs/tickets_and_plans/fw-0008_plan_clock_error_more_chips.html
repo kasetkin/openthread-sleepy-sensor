@@ -50,7 +50,7 @@
       <tr><td class="id">4</td><td>C6-1</td><td><code>c67e414a1c</code></td><td>fix</td><td>2026-12-25 06:21:21</td><td>+378.5</td><td>+790.7 / +391.5</td><td>24.8..26.8 (25.8)</td></tr>
       <tr><td class="id">5</td><td>C6-2</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td>2026-12-25 09:42:15</td><td>+746.1</td><td>+739.4 / +367.7</td><td>23.8..26.8 (24.9)</td></tr>
       <tr><td class="id">6</td><td>C6-2</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td>2026-12-25 14:42:48</td><td>+358.2</td><td>+738.0 / +340.9</td><td>23.8..26.8 (24.9)</td></tr>
-      <tr><td class="id">7</td><td>C6-3</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
+      <tr><td class="id">7</td><td>C6-3</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td>2026-12-25 17:09:22</td><td></td><td></td><td></td></tr>
       <tr><td class="id">8</td><td>C6-3</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
       <tr><td class="id">9</td><td>S3-1</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
       <tr><td class="id">10</td><td>S3-1</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
@@ -108,7 +108,7 @@
 
   <h2>6. P4 &mdash; C6-2 and C6-3</h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-25; runs 5 and 6 done; waiting for C6-3</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-25; runs 5 and 6 done; run 7 running</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P3 <span class="tag">one bench</span></span></div>
   </div>
   <p>Runs 5&ndash;8 on <code>ad3eb0a3aa</code>, same procedure. C6-2 starts with stock and C6-3 with fix.</p>
@@ -264,6 +264,9 @@
       +358.2 ppm; replayed stock +738.0 and fix +340.9 ppm, 17.3 ppm below the measured value and just outside October's 3&ndash;16 ppm.
       Minutes 10&ndash;74 and 74&ndash;120 give +345.9 and +364.7 ppm. <b>C6-2, stock to fix:</b> +746.1 to +358.2 ppm, 52 % of the clock error
       removed (C6-1 on the same ESP-IDF version: 51 %). C6-2's capture is stopped; C6-3 gets its own log.</div>
+    <div><div class="when">2026-12-25</div>C6-3 connected (ESP32-C6, revision v0.2; its chip ID is in no earlier log). Run 7 (fix) flashed at 17:08:28 UTC at the
+      script's first attempt. After a RESET tap it boots at 17:09:22 UTC as <code>mode=fix-idf</code> and light-sleeps. Log:
+      <code>logs/2026-12-25__fw8_c6-3__uart.log</code>.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,
