@@ -48,7 +48,7 @@
       <tr><td class="id">2</td><td>C6-1</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td>2026-12-24 19:35:10</td><td>+789.0</td><td>+800.6 / +332.4</td><td>23.8..25.8 (24.3)</td></tr>
       <tr><td class="id">3</td><td>C6-1</td><td><code>c67e414a1c</code></td><td>stock</td><td>2026-12-25 04:08:17</td><td>+788.0</td><td>+810.7 / +392.1</td><td>23.8..26.8 (25.3)</td></tr>
       <tr><td class="id">4</td><td>C6-1</td><td><code>c67e414a1c</code></td><td>fix</td><td>2026-12-25 06:21:21</td><td>+378.5</td><td>+790.7 / +391.5</td><td>24.8..26.8 (25.8)</td></tr>
-      <tr><td class="id">5</td><td>C6-2</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
+      <tr><td class="id">5</td><td>C6-2</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td>2026-12-25 09:42:15</td><td></td><td></td><td></td></tr>
       <tr><td class="id">6</td><td>C6-2</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
       <tr><td class="id">7</td><td>C6-3</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
       <tr><td class="id">8</td><td>C6-3</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
@@ -108,7 +108,7 @@
 
   <h2>6. P4 &mdash; C6-2 and C6-3</h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">not started</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-25; run 5 running</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P3 <span class="tag">one bench</span></span></div>
   </div>
   <p>Runs 5&ndash;8 on <code>ad3eb0a3aa</code>, same procedure. C6-2 starts with stock and C6-3 with fix.</p>
@@ -244,6 +244,10 @@
       +1.0 ppm (+789.0 against +788.0), fix +5.6 ppm (+384.1 against +378.5). October's replay missed by 3&ndash;16 ppm, and minutes
       10&ndash;74 and 74&ndash;120 of one run differ by up to 30 ppm (here +376.4 and +406.1), so no effect of the ESP-IDF version
       is visible. C6-1's capture is stopped; C6-2 gets its own log.</div>
+    <div><div class="when">2026-12-25</div>P4 started on C6-2 (ESP32-C6, revision v0.2). Run 5 (stock) flashed at 09:40:56 UTC at the script's first attempt, then
+      started with a RESET tap. The capture first crashed: <code>clock_drift.py</code> needs Python 3.11 but its header allowed 3.10. Fixed in
+      <code>e958a03</code> before the run; earlier runs are not affected. Run 5 boots at 09:42:15 UTC and light-sleeps. Log:
+      <code>logs/2026-12-25__fw8_c6-2__uart.log</code>.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,
