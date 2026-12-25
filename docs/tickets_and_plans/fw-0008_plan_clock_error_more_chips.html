@@ -47,7 +47,7 @@
       <tr><td class="id">1</td><td>C6-1</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td>2026-12-24 16:27:44</td><td>+384.1</td><td>+793.6 / +372.4</td><td>23.8..26.1 (25.0)</td></tr>
       <tr><td class="id">2</td><td>C6-1</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td>2026-12-24 19:35:10</td><td>+789.0</td><td>+800.6 / +332.4</td><td>23.8..25.8 (24.3)</td></tr>
       <tr><td class="id">3</td><td>C6-1</td><td><code>c67e414a1c</code></td><td>stock</td><td>2026-12-25 04:08:17</td><td>+788.0</td><td>+810.7 / +392.1</td><td>23.8..26.8 (25.3)</td></tr>
-      <tr><td class="id">4</td><td>C6-1</td><td><code>c67e414a1c</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
+      <tr><td class="id">4</td><td>C6-1</td><td><code>c67e414a1c</code></td><td>fix</td><td>2026-12-25 06:21:21</td><td></td><td></td><td></td></tr>
       <tr><td class="id">5</td><td>C6-2</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
       <tr><td class="id">6</td><td>C6-2</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
       <tr><td class="id">7</td><td>C6-3</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
@@ -95,7 +95,7 @@
 
   <h2>5. P3 &mdash; Link to the posted results</h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-25; run 3 done; the script waits to flash run 4</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-25; run 3 done; run 4 running</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P2</span></div>
   </div>
   <p>Runs 3 and 4: stock, then fix on <code>c67e414a1c</code>, still on C6-1 (D9).</p>
@@ -237,6 +237,8 @@
       run 2 on <code>ad3eb0a3aa</code>. Replayed stock +810.7 ppm, 22.7 ppm above the measured value and outside October's 3&ndash;16 ppm; fix
       +392.1 ppm. Minutes 10&ndash;74 and 74&ndash;120 give +786.7 and +814.0 ppm, so a stock run wanders too. The script waits to flash run 4 (fix)
       since 06:18:46 UTC.</div>
+    <div><div class="when">2026-12-25</div>Run 4 (C6-1, fix on <code>c67e414a1c</code>) flashed at 06:20:10 UTC, the same way as run 3: buttons, first attempt, second RESET
+      tap. It boots at 06:21:21 UTC as <code>mode=fix-idf</code> and light-sleeps.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,
