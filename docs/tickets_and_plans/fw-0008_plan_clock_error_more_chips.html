@@ -46,7 +46,7 @@
     <tbody>
       <tr><td class="id">1</td><td>C6-1</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td>2026-12-24 16:27:44</td><td>+384.1</td><td>+793.6 / +372.4</td><td>23.8..26.1 (25.0)</td></tr>
       <tr><td class="id">2</td><td>C6-1</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td>2026-12-24 19:35:10</td><td>+789.0</td><td>+800.6 / +332.4</td><td>23.8..25.8 (24.3)</td></tr>
-      <tr><td class="id">3</td><td>C6-1</td><td><code>c67e414a1c</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
+      <tr><td class="id">3</td><td>C6-1</td><td><code>c67e414a1c</code></td><td>stock</td><td>2026-12-25 04:08:17</td><td></td><td></td><td></td></tr>
       <tr><td class="id">4</td><td>C6-1</td><td><code>c67e414a1c</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
       <tr><td class="id">5</td><td>C6-2</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
       <tr><td class="id">6</td><td>C6-2</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
@@ -231,6 +231,8 @@
     <div><div class="when">2026-12-24</div><code>flash_when_awake.py</code> started at 21:48:21 UTC for run 3 (C6-1, stock on
       <code>c67e414a1c</code>); its log is <code>logs/2026-12-24__fw8_c6-1__flash_run3.log</code>. <b>Not flashed yet:</b> it needs BOOT and
       RESET, then RESET alone when it asks for it. The UART capture keeps running.</div>
+    <div><div class="when">2026-12-25</div>Run 3 (C6-1, stock on <code>c67e414a1c</code>) flashed at 04:07:33 UTC: the owner used BOOT and RESET, the script
+      flashed at its first attempt, and a second RESET tap started the app. It boots at 04:08:17 UTC as <code>mode=stock</code> and light-sleeps.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,
