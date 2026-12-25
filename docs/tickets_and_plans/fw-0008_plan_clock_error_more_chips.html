@@ -48,7 +48,7 @@
       <tr><td class="id">2</td><td>C6-1</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td>2026-12-24 19:35:10</td><td>+789.0</td><td>+800.6 / +332.4</td><td>23.8..25.8 (24.3)</td></tr>
       <tr><td class="id">3</td><td>C6-1</td><td><code>c67e414a1c</code></td><td>stock</td><td>2026-12-25 04:08:17</td><td>+788.0</td><td>+810.7 / +392.1</td><td>23.8..26.8 (25.3)</td></tr>
       <tr><td class="id">4</td><td>C6-1</td><td><code>c67e414a1c</code></td><td>fix</td><td>2026-12-25 06:21:21</td><td>+378.5</td><td>+790.7 / +391.5</td><td>24.8..26.8 (25.8)</td></tr>
-      <tr><td class="id">5</td><td>C6-2</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td>2026-12-25 09:42:15</td><td></td><td></td><td></td></tr>
+      <tr><td class="id">5</td><td>C6-2</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td>2026-12-25 09:42:15</td><td>+746.1</td><td>+739.4 / +367.7</td><td>23.8..26.8 (24.9)</td></tr>
       <tr><td class="id">6</td><td>C6-2</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
       <tr><td class="id">7</td><td>C6-3</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
       <tr><td class="id">8</td><td>C6-3</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
@@ -108,7 +108,7 @@
 
   <h2>6. P4 &mdash; C6-2 and C6-3</h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-25; run 5 running</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-25; run 5 done; run 6 waits for flashing</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P3 <span class="tag">one bench</span></span></div>
   </div>
   <p>Runs 5&ndash;8 on <code>ad3eb0a3aa</code>, same procedure. C6-2 starts with stock and C6-3 with fix.</p>
@@ -248,6 +248,11 @@
       started with a RESET tap. The capture first crashed: <code>clock_drift.py</code> needs Python 3.11 but its header allowed 3.10. Fixed in
       <code>e958a03</code> before the run; earlier runs are not affected. Run 5 boots at 09:42:15 UTC and light-sleeps. Log:
       <code>logs/2026-12-25__fw8_c6-2__uart.log</code>.</div>
+    <div><div class="when">2026-12-25</div>Run 5 (C6-2, stock) done: 130 min, no reset or window overrun. Over minutes 10&ndash;120, 5672 lines: measured
+      +746.1 ppm, 42.9 ppm below C6-1's stock run 2. Replayed stock +739.4 ppm, 6.7 ppm below the measured value, and fix +367.7 ppm.
+      Minutes 10&ndash;74 and 74&ndash;120 give +735.8 and +776.4 ppm: 40.6 ppm apart, more than in runs 1&ndash;4 (up to 30 ppm). The cause
+      is not known. The script waits to flash run 6 (fix) since 11:52:52 UTC; its log is
+      <code>logs/2026-12-25__fw8_c6-2__flash_run6.log</code>.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,
