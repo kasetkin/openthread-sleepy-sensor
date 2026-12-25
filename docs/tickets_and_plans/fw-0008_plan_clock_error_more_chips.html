@@ -49,7 +49,7 @@
       <tr><td class="id">3</td><td>C6-1</td><td><code>c67e414a1c</code></td><td>stock</td><td>2026-12-25 04:08:17</td><td>+788.0</td><td>+810.7 / +392.1</td><td>23.8..26.8 (25.3)</td></tr>
       <tr><td class="id">4</td><td>C6-1</td><td><code>c67e414a1c</code></td><td>fix</td><td>2026-12-25 06:21:21</td><td>+378.5</td><td>+790.7 / +391.5</td><td>24.8..26.8 (25.8)</td></tr>
       <tr><td class="id">5</td><td>C6-2</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td>2026-12-25 09:42:15</td><td>+746.1</td><td>+739.4 / +367.7</td><td>23.8..26.8 (24.9)</td></tr>
-      <tr><td class="id">6</td><td>C6-2</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td>2026-12-25 14:42:48</td><td></td><td></td><td></td></tr>
+      <tr><td class="id">6</td><td>C6-2</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td>2026-12-25 14:42:48</td><td>+358.2</td><td>+738.0 / +340.9</td><td>23.8..26.8 (24.9)</td></tr>
       <tr><td class="id">7</td><td>C6-3</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
       <tr><td class="id">8</td><td>C6-3</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
       <tr><td class="id">9</td><td>S3-1</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
@@ -108,12 +108,12 @@
 
   <h2>6. P4 &mdash; C6-2 and C6-3</h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-25; run 5 done; run 6 running</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-25; runs 5 and 6 done; waiting for C6-3</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P3 <span class="tag">one bench</span></span></div>
   </div>
   <p>Runs 5&ndash;8 on <code>ad3eb0a3aa</code>, same procedure. C6-2 starts with stock and C6-3 with fix.</p>
   <ol class="tasks">
-    <li><span class="box"></span><span>Ask the owner to connect C6-2. Capture, flash, run and fit both builds.</span></li>
+    <li><span class="box done"></span><span>Ask the owner to connect C6-2. Capture, flash, run and fit both builds.</span></li>
     <li><span class="box"></span><span>The same for C6-3.</span></li>
     <li><span class="box"></span><span>Checks: as in P1 for all four runs. Fill in the run table.</span></li>
   </ol>
@@ -260,6 +260,10 @@
     <div><div class="when">2026-12-25</div>Continued: C6-2 connected again, already in download mode. Run 6 (fix) flashed at 14:41:31 UTC at the script's first
       attempt; it is the same chip as in run 5. After a RESET tap it boots at 14:42:48 UTC as <code>mode=fix-idf</code> and light-sleeps.
       Same log as run 5.</div>
+    <div><div class="when">2026-12-25</div>Run 6 (C6-2, fix) done: 130 min, no reset or window overrun. Over minutes 10&ndash;120, 5672 lines: measured
+      +358.2 ppm; replayed stock +738.0 and fix +340.9 ppm, 17.3 ppm below the measured value and just outside October's 3&ndash;16 ppm.
+      Minutes 10&ndash;74 and 74&ndash;120 give +345.9 and +364.7 ppm. <b>C6-2, stock to fix:</b> +746.1 to +358.2 ppm, 52 % of the clock error
+      removed (C6-1 on the same ESP-IDF version: 51 %). C6-2's capture is stopped; C6-3 gets its own log.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,
