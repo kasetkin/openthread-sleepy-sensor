@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # /// script
-# requires-python = ">=3.10"
+# requires-python = ">=3.11"
 # dependencies = ["pyserial>=3.5"]
 # ///
 """Measure how fast esp_timer runs in light sleep, against the host clock.

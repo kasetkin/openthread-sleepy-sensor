@@ -52,7 +52,7 @@ The capture host should be NTP-synced and must not suspend: the reference is its
 `CLOCK_MONOTONIC`, which NTP slews but never steps. Positive ppm means the device clock runs fast.
 `fit` reports one row per boot / mode, so one capture can hold several firmwares.
 
-`clock_drift.py` needs only Python 3.10+ and pyserial (PEP 723 header, so `uv run clock_drift.py`
+`clock_drift.py` needs only Python 3.11+ and pyserial (PEP 723 header, so `uv run clock_drift.py`
 works too).
 
 `sweep.sh` builds the firmware with `CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_AFTER_WAKEUP` on (`fix`) and
