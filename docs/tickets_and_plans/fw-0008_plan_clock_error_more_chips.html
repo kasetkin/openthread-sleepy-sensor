@@ -131,16 +131,25 @@
 
   <h2>8. P6 &mdash; ESP32-S3 configuration and builds</h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-26; building</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Done</span> <span class="tag">2026-12-26; <code>a795bf1</code>; built, not flashed</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P4 <span class="tag">D18</span></span></div>
   </div>
   <p>No board needed.</p>
   <ol class="tasks">
-    <li><span class="box"></span><span>Add an ESP32-S3 defaults file: the target, and only what the test needs from the C6 file (light sleep, internal RC, calibration before every sleep, 1 kHz tick, UART0 console). Everything else stays at the ESP32-S3 default, including both cores and 160 MHz.</span></li>
-    <li><span class="box"></span><span>Build stock and fix on <code>ad3eb0a3aa</code>, with the same build checks as in P1.</span></li>
-    <li><span class="box"></span><span>Look up how the PR code behaves on the ESP32-S3, which takes a different sleep path from the C6. Write what P7 should watch for into this phase.</span></li>
-    <li><span class="box"></span><span>Checks: both builds compile with no source change. If the source needs one, stop and ask the owner (D12).</span></li>
+    <li><span class="box done"></span><span>Add an ESP32-S3 defaults file: the target, and only what the test needs from the C6 file (light sleep, internal RC, calibration before every sleep, 1 kHz tick, UART0 console). Everything else stays at the ESP32-S3 default, including both cores and 160 MHz.</span></li>
+    <li><span class="box done"></span><span>Build stock and fix on <code>ad3eb0a3aa</code>, with the same build checks as in P1.</span></li>
+    <li><span class="box done"></span><span>Look up how the PR code behaves on the ESP32-S3, which takes a different sleep path from the C6. Write what P7 should watch for into this phase.</span></li>
+    <li><span class="box done"></span><span>Checks: both builds compile with no source change. If the source needs one, stop and ask the owner (D12).</span></li>
   </ol>
+  <h3>What P7 should watch for</h3>
+  <p>From the ESP-IDF source at <code>ad3eb0a3aa</code>; nothing here is measured yet.</p>
+  <ul>
+    <li><b>The fix is active on the ESP32-S3.</b> The calibration code is shared with the ESP32-C6, and the option has no ESP32-S3 exception. Only the sleep hardware code around it differs (RTC_CNTL instead of PMU).</li>
+    <li><b>Second core.</b> Either core can start the sleep. The other one is released before the app's exit callback has finished, so in principle a report line can be printed before the counters are updated. Look for <code>k=0</code> followed by <code>k=2</code>. The chip wakes slightly before the tick, so this should be rare.</li>
+    <li><b>Short sleeps.</b> ESP-IDF assumes 8.6 ms of wakeup overhead until it has measured the real one. Compare the share of lines with <code>k=0</code> and the sleep share with the ESP32-C6 (91 %).</li>
+    <li><b>RTC_SLOW frequency.</b> Nominally 136 kHz; <code>c</code>, <code>e</code> and <code>w</code> should be near 3.86 million (ESP32-C6: 3.2&ndash;3.6 million).</li>
+    <li><b>Flashing.</b> <code>flash_when_awake.py</code> needs <code>--chip ESP32-S3</code>. Its default is the ESP32-C6, and it writes nothing to another chip.</li>
+  </ul>
 
   <h2>9. P7 &mdash; S3-1 and S3-2</h2>
   <div class="fields">
@@ -283,6 +292,11 @@
     <div><div class="when">2026-12-26</div>P6 started by the owner before the ESP32-C6 comment is posted (D18); it is no longer blocked by P5. First contact
       with S3-1 through the USB-UART adapter: UART0 output arrives after TX and RX were swapped, and the adapter's RTS line resets the
       board. A serial port opened once also restarted it, so a capture must be started before its run and not restarted during it.</div>
+    <div><div class="when">2026-12-26</div>P6 done: stock and fix built for the ESP32-S3 on <code>ad3eb0a3aa</code>, app <code>a795bf1</code>, no source change. The two
+      <code>sdkconfig</code> files differ only in the PR option, every line of <code>sdkconfig.defaults.esp32s3</code> took effect, and both
+      cores are on. esptool reads both images as ESP32-S3. The first attempt was wrong: without <code>IDF_TARGET</code>, ESP-IDF took the chip
+      from the project's old <code>sdkconfig</code> and built for the ESP32-C6. <code>sweep.sh</code> now passes the chip and rejects a build for
+      another one. The ESP32-C6 stock build made with it has the same <code>sdkconfig</code> as the one measured.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,
