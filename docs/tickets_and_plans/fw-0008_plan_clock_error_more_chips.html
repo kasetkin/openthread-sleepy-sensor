@@ -153,7 +153,7 @@
 
   <h2>9. P7 &mdash; S3-1 and S3-2</h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-26; S3-1 done, waiting for S3-2</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-26; S3-1 done; S3-2 flashed with fix, run 11 paused by the owner</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P4, P6 <span class="tag">P4 for the bench</span></span></div>
   </div>
   <p>Runs 9&ndash;12, after a short bench check. S3-1 starts with stock and S3-2 with fix.</p>
@@ -320,6 +320,11 @@
       +479.2 and fix +177.8 ppm, 28.1 ppm above the measured value. Minutes 10&ndash;74 and 74&ndash;120 give +137.6 and +125.5 ppm; both
       are below the value for the whole window because the error is not constant. Same log as run 9. S3-2 is next, with the fix build
       first (run 11).</div>
+    <div><div class="when">2026-12-26</div>S3-2 connected. Its original firmware was read out first (8 MB, checksum matches, different from S3-1's) into
+      <code>logs/2026-12-26__fw8_s3-2__original_flash_backup.bin</code>. Fix flashed at 15:48:02 UTC, booted at 15:48:03. The owner
+      stopped the run after about 2.5 min for reasons outside the test, so it does not count; its log is kept as
+      <code>logs/2026-12-26__fw8_s3-2__uart_run11_aborted.log</code>. Run 11 will start again from a new boot, with a new log and without
+      flashing.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,
