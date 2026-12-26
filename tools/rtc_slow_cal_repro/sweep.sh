@@ -3,8 +3,8 @@
 # Campaigns: FW-7 (docs/tickets_and_plans/fw-0007_plan_min_slp_sweep.html) and
 # FW-8 (docs/tickets_and_plans/fw-0008_plan_clock_error_more_chips.html).
 #
-#   ./sweep.sh build [values...]   build each value (default: all) and check the ESP-IDF commit and
-#                                  that neither the app nor ESP-IDF is dirty
+#   ./sweep.sh build [values...]   build each value (default: all) and check the chip, the ESP-IDF
+#                                  commit and that neither the app nor ESP-IDF is dirty
 #   ./sweep.sh flash <v>           flash that build over USB-Serial-JTAG; the board must already
 #                                  be in download mode (hold BOOT, tap RESET); tap RESET after it.
 #                                  A board that keeps USB awake needs no buttons: BEFORE=default-reset
@@ -61,14 +61,17 @@ defaults_file() {
     fi
 }
 
-# Both versions come from "git describe" at build time, so they describe what was really compiled.
-check_versions() {
+# The versions come from "git describe" at build time, so they describe what was really compiled.
+check_build() {
     local desc="$1/project_description.json"
     local app
     local idf
+    local chip
+    chip="$(sed -n 's/^ *"target": *"\(.*\)",$/\1/p' "$desc")"
     app="$(sed -n 's/^ *"project_version": *"\(.*\)",$/\1/p' "$desc")"
     idf="$(sed -n 's/^ *"git_revision": *"\(.*\)",$/\1/p' "$desc")"
-    echo "   app $app, ESP-IDF $idf"
+    echo "   $chip, app $app, ESP-IDF $idf"
+    [ "$chip" = "$TARGET" ] || { echo "built for $chip, not $TARGET"; return 1; }
     case "$app" in
         "" | *-dirty) echo "the app version is missing or dirty: commit first"; return 1 ;;
     esac
@@ -99,11 +102,12 @@ cmd_build() {
         # A stale sdkconfig would ignore changed defaults.
         rm -f "$dir/sdkconfig"
         echo "== build $v -> $dir"
-        (cd "$HERE" && idf.py -B "$dir" -D SDKCONFIG="$dir/sdkconfig" \
+        # Without IDF_TARGET, ESP-IDF guesses the chip from the project's own sdkconfig.
+        (cd "$HERE" && idf.py -B "$dir" -D IDF_TARGET="$TARGET" -D SDKCONFIG="$dir/sdkconfig" \
             -D SDKCONFIG_DEFAULTS="$defaults;$dir/sweep.defaults" build > "$dir/sweep_build.log" 2>&1) \
             || { tail -20 "$dir/sweep_build.log"; exit 1; }
         grep -E "CAL_AFTER_WAKEUP|FREERTOS_HZ |REPRO_SEED" "$dir/config/sdkconfig.h" | sed 's/^/   /'
-        check_versions "$dir" || exit 1
+        check_build "$dir" || exit 1
     done
 }
 
