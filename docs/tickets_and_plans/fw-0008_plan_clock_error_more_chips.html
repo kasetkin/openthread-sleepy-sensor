@@ -153,12 +153,12 @@
 
   <h2>9. P7 &mdash; S3-1 and S3-2</h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">not started</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-26; bench check on S3-1</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P4, P6 <span class="tag">P4 for the bench</span></span></div>
   </div>
   <p>Runs 9&ndash;12, after a short bench check. S3-1 starts with stock and S3-2 with fix.</p>
   <ol class="tasks">
-    <li><span class="box"></span><span>Ask the owner to connect S3-1, without its battery. UART0 is GPIO43 (TX) and GPIO44 (RX), on the external QWIIC socket according to LilyGO's pin map.</span></li>
+    <li><span class="box done"></span><span>Ask the owner to connect S3-1, without its battery. UART0 is GPIO43 (TX) and GPIO44 (RX), on the external QWIIC socket according to LilyGO's pin map.</span></li>
     <li><span class="box"></span><span>Bench check: run each build for about 10 min. Check the banner, that the board really light-sleeps, that both calibration readings and the die temperature are plausible, and that no windows overrun (<code>o</code>). If the source needs a change, stop and ask the owner (D12).</span></li>
     <li><span class="box"></span><span>Capture, flash, run and fit both builds on S3-1.</span></li>
     <li><span class="box"></span><span>Ask the owner to connect S3-2, without its battery. Capture, flash, run and fit both builds.</span></li>
@@ -297,6 +297,15 @@
       cores are on. esptool reads both images as ESP32-S3. The first attempt was wrong: without <code>IDF_TARGET</code>, ESP-IDF took the chip
       from the project's old <code>sdkconfig</code> and built for the ESP32-C6. <code>sweep.sh</code> now passes the chip and rejects a build for
       another one. The ESP32-C6 stock build made with it has the same <code>sdkconfig</code> as the one measured.</div>
+    <div><div class="when">2026-12-26</div>P7 started on S3-1. Everything runs over the USB-UART adapter, without the board's own USB: the adapter's RTS line
+      resets the board, and the owner holds BOOT once per flash. The original firmware was read out first (8 MB, checksum matches) into
+      <code>logs/2026-12-26__fw8_s3-1__original_flash_backup.bin</code>. The board is powered by the adapter; which pins is still to be
+      recorded.</div>
+    <div><div class="when">2026-12-26</div>Bench check, stock (flashed 08:30:20 UTC, 10 min): one boot, no missing lines, no overruns. The sleep share is 90.1 %, the
+      same as on C6-2 and C6-3 in their first 10 min. 63 of 566 wakes did not sleep, all with requests of 1&ndash;3 ms (C6-2: 62). No line with
+      <code>k=2</code>, so the second core does not disturb the counters. RTC_SLOW is 135.8 kHz. Die 27.0..37.9 &deg;C (29.3), including the
+      warm start. After sleeps of 1 s or more the reading is 856 ppm lower than before them (C6-2: 998). Minutes 2&ndash;10 give about +500 ppm;
+      too short to be a result.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,
