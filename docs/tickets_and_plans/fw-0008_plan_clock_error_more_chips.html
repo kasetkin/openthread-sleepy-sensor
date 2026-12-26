@@ -53,7 +53,7 @@
       <tr><td class="id">7</td><td>C6-3</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td>2026-12-25 17:09:22</td><td>+409.6</td><td>+817.4 / +420.7</td><td>24.4..27.3 (25.6)</td></tr>
       <tr><td class="id">8</td><td>C6-3</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td>2026-12-25 19:50:18</td><td>+835.9</td><td>+821.4 / +402.6</td><td>24.4..27.4 (25.5)</td></tr>
       <tr><td class="id">9</td><td>S3-1</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td>2026-12-26 11:13:46</td><td>+490.0</td><td>+511.3 / +159.5</td><td>25.8..28.8 (26.4)</td></tr>
-      <tr><td class="id">10</td><td>S3-1</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
+      <tr><td class="id">10</td><td>S3-1</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td>2026-12-26 13:26:04</td><td>+149.7</td><td>+479.2 / +177.8</td><td>25.9..28.9 (26.7)</td></tr>
       <tr><td class="id">11</td><td>S3-2</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
       <tr><td class="id">12</td><td>S3-2</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
     </tbody>
@@ -153,14 +153,14 @@
 
   <h2>9. P7 &mdash; S3-1 and S3-2</h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-26; run 9 done, run 10 (S3-1, fix) next</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-26; S3-1 done, waiting for S3-2</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P4, P6 <span class="tag">P4 for the bench</span></span></div>
   </div>
   <p>Runs 9&ndash;12, after a short bench check. S3-1 starts with stock and S3-2 with fix.</p>
   <ol class="tasks">
     <li><span class="box done"></span><span>Ask the owner to connect S3-1, without its battery. UART0 is GPIO43 (TX) and GPIO44 (RX), on the external QWIIC socket according to LilyGO's pin map.</span></li>
     <li><span class="box done"></span><span>Bench check: run each build for about 10 min. Check the banner, that the board really light-sleeps, that both calibration readings and the die temperature are plausible, and that no windows overrun (<code>o</code>). If the source needs a change, stop and ask the owner (D12).</span></li>
-    <li><span class="box"></span><span>Capture, flash, run and fit both builds on S3-1.</span></li>
+    <li><span class="box done"></span><span>Capture, flash, run and fit both builds on S3-1.</span></li>
     <li><span class="box"></span><span>Ask the owner to connect S3-2, without its battery. Capture, flash, run and fit both builds.</span></li>
     <li><span class="box"></span><span>Checks: as in P1 for all four runs. Fill in the run table.</span></li>
   </ol>
@@ -315,6 +315,11 @@
       10&ndash;120, 5671 lines: measured +490.0 ppm. Replayed stock +511.3 ppm, 21.3 ppm above the measured value, and fix +159.5 ppm.
       Minutes 10&ndash;74 and 74&ndash;120 give +465.4 and +514.2 ppm, a larger difference than in any ESP32-C6 run. RTC_SLOW is
       136.2 kHz. The board's own log is <code>logs/2026-12-26__fw8_s3-1__uart.log</code>. The script waits to flash run 10 (fix).</div>
+    <div><div class="when">2026-12-26</div>Run 10 (S3-1, fix) flashed at 13:25:59 UTC, booted at 13:26:04 and done: 130 min, no unexpected reset, no missing lines, no
+      window overrun. Over minutes 10&ndash;120, 5671 lines: measured +149.7 ppm, 340 ppm (69 %) less than stock in run 9. Replayed stock
+      +479.2 and fix +177.8 ppm, 28.1 ppm above the measured value. Minutes 10&ndash;74 and 74&ndash;120 give +137.6 and +125.5 ppm; both
+      are below the value for the whole window because the error is not constant. Same log as run 9. S3-2 is next, with the fix build
+      first (run 11).</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,
