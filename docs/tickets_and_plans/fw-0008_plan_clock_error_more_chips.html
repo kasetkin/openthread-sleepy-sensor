@@ -54,7 +54,7 @@
       <tr><td class="id">8</td><td>C6-3</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td>2026-12-25 19:50:18</td><td>+835.9</td><td>+821.4 / +402.6</td><td>24.4..27.4 (25.5)</td></tr>
       <tr><td class="id">9</td><td>S3-1</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td>2026-12-26 11:13:46</td><td>+490.0</td><td>+511.3 / +159.5</td><td>25.8..28.8 (26.4)</td></tr>
       <tr><td class="id">10</td><td>S3-1</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td>2026-12-26 13:26:04</td><td>+149.7</td><td>+479.2 / +177.8</td><td>25.9..28.9 (26.7)</td></tr>
-      <tr><td class="id">11</td><td>S3-2</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td></td><td></td><td></td><td></td></tr>
+      <tr><td class="id">11</td><td>S3-2</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td>2026-12-26 16:02:38</td><td>+303.6</td><td>+669.7 / +299.3</td><td>22.7..25.7 (23.5)</td></tr>
       <tr><td class="id">12</td><td>S3-2</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
     </tbody>
   </table></div>
@@ -153,7 +153,7 @@
 
   <h2>9. P7 &mdash; S3-1 and S3-2</h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-26; S3-1 done; S3-2 flashed with fix, run 11 paused by the owner</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-26; run 11 done, run 12 (S3-2, stock) next</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P4, P6 <span class="tag">P4 for the bench</span></span></div>
   </div>
   <p>Runs 9&ndash;12, after a short bench check. S3-1 starts with stock and S3-2 with fix.</p>
@@ -325,6 +325,11 @@
       stopped the run after about 2.5 min for reasons outside the test, so it does not count; its log is kept as
       <code>logs/2026-12-26__fw8_s3-2__uart_run11_aborted.log</code>. Run 11 will start again from a new boot, with a new log and without
       flashing.</div>
+    <div><div class="when">2026-12-26</div>Run 11 (S3-2, fix) started again at 16:02:38 UTC and done: 130 min, no reset, no missing lines, no window overrun. Over
+      minutes 10&ndash;120, 5671 lines: measured +303.6 ppm, about twice S3-1's fix value (+149.7). Replayed fix +299.3 ppm, 4.3 ppm below
+      the measured value, and stock +669.7 ppm. Minutes 10&ndash;74 and 74&ndash;120 give +304.9 and +275.1 ppm. RTC_SLOW is 137.2 kHz
+      (S3-1: 136.2). The die was about 3 &deg;C cooler than on S3-1. Log: <code>logs/2026-12-26__fw8_s3-2__uart.log</code>. The script
+      waits to flash run 12 (stock).</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,
