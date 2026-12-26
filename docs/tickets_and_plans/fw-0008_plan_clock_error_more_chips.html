@@ -13,7 +13,7 @@
   <div class="eyebrow">Plan &middot; FW-8 &middot; openthread-sleepy-sensor &middot; measurement</div>
   <h1>Plan: clock error with and without the PR #19250 fix on more chips</h1>
   <p class="lede">The order of work for <a href="fw-0008_ticket_clock_error_more_chips.html">ticket FW-8</a>. The three ESP32-C6 come first, because they need no
-    new firmware. The ESP32-S3 work starts only when they are finished (D17).</p>
+    new firmware. The ESP32-S3 work starts after the ESP32-C6 runs (D17, D18).</p>
 
   <div class="fields">
     <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-24; P1 and P2 done, P3 in progress; no open questions</span></span></div>
@@ -38,7 +38,7 @@
       <tr><td class="id">P8</td><td>ESP32-S3 results and comment <span class="pill sm open">stop</span></td><td>ticket, GitHub</td><td>Review and post</td></tr>
     </tbody>
   </table></div>
-  <p>The phases run one after another: the measuring ones share one bench, and no ESP32-S3 work starts before the ESP32-C6 part is finished (D17).</p>
+  <p>The phases run one after another: the measuring ones share one bench, and the ESP32-S3 work starts after the ESP32-C6 runs, without waiting for the comment to be posted (D18).</p>
   <h3>Runs</h3>
   <p>12 runs of 130 min: 26 h of capture, plus flashing and waiting for board swaps.</p>
   <div class="table-wrap"><table>
@@ -60,7 +60,7 @@
   </table></div>
 
   <h2>2. Questions for the owner</h2>
-  <p>None open. The owner's answers of 2026-12-24 are D1&ndash;D17 in the ticket.</p>
+  <p>None open. The owner's answers are D1&ndash;D18 in the ticket.</p>
 
   <h2>3. P1 &mdash; First ESP32-C6 run on the PR head</h2>
   <div class="fields">
@@ -131,8 +131,8 @@
 
   <h2>8. P6 &mdash; ESP32-S3 configuration and builds</h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">not started</span></span></div>
-    <div class="field"><span class="k">Blocked by</span><span class="v">P5 <span class="tag">D17</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-26; building</span></span></div>
+    <div class="field"><span class="k">Blocked by</span><span class="v">P4 <span class="tag">D18</span></span></div>
   </div>
   <p>No board needed.</p>
   <ol class="tasks">
@@ -280,6 +280,9 @@
       <code>fw-0008_note_19248_c6_comment.md</code>. The <code>clock_drift.py</code> of <code>4f5c67c</code>, the public version, gives the same
       eight measured values. The three UART logs contain no MAC addresses; copies to attach are in
       <code>logs/issue_19248_attachments/</code>. Waiting for the owner to review and post.</div>
+    <div><div class="when">2026-12-26</div>P6 started by the owner before the ESP32-C6 comment is posted (D18); it is no longer blocked by P5. First contact
+      with S3-1 through the USB-UART adapter: UART0 output arrives after TX and RX were swapped, and the adapter's RTS line resets the
+      board. A serial port opened once also restarted it, so a capture must be started before its run and not restarted during it.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,
