@@ -67,7 +67,7 @@ check_build() {
     local app
     local idf
     local chip
-    chip="$(sed -n 's/^ *"target": *"\(.*\)",$/\1/p' "$desc")"
+    chip="$(sed -n 's/^ *"target": *"\(esp32.*\)",$/\1/p' "$desc")"
     app="$(sed -n 's/^ *"project_version": *"\(.*\)",$/\1/p' "$desc")"
     idf="$(sed -n 's/^ *"git_revision": *"\(.*\)",$/\1/p' "$desc")"
     echo "   $chip, app $app, ESP-IDF $idf"
