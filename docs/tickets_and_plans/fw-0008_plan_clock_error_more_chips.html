@@ -55,7 +55,7 @@
       <tr><td class="id">9</td><td>S3-1</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td>2026-12-26 11:13:46</td><td>+490.0</td><td>+511.3 / +159.5</td><td>25.8..28.8 (26.4)</td></tr>
       <tr><td class="id">10</td><td>S3-1</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td>2026-12-26 13:26:04</td><td>+149.7</td><td>+479.2 / +177.8</td><td>25.9..28.9 (26.7)</td></tr>
       <tr><td class="id">11</td><td>S3-2</td><td><code>ad3eb0a3aa</code></td><td>fix</td><td>2026-12-26 16:02:38</td><td>+303.6</td><td>+669.7 / +299.3</td><td>22.7..25.7 (23.5)</td></tr>
-      <tr><td class="id">12</td><td>S3-2</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td></td><td></td><td></td><td></td></tr>
+      <tr><td class="id">12</td><td>S3-2</td><td><code>ad3eb0a3aa</code></td><td>stock</td><td>2026-12-27 02:38:36</td><td>+650.9</td><td>+638.3 / +296.0</td><td>21.7..24.7 (23.0)</td></tr>
     </tbody>
   </table></div>
 
@@ -153,7 +153,7 @@
 
   <h2>9. P7 &mdash; S3-1 and S3-2</h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-26; run 11 done, run 12 (S3-2, stock) next</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Done</span> <span class="tag">2026-12-27; runs 9&ndash;12 measured on hardware</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P4, P6 <span class="tag">P4 for the bench</span></span></div>
   </div>
   <p>Runs 9&ndash;12, after a short bench check. S3-1 starts with stock and S3-2 with fix.</p>
@@ -161,27 +161,27 @@
     <li><span class="box done"></span><span>Ask the owner to connect S3-1, without its battery. UART0 is GPIO43 (TX) and GPIO44 (RX), on the external QWIIC socket according to LilyGO's pin map.</span></li>
     <li><span class="box done"></span><span>Bench check: run each build for about 10 min. Check the banner, that the board really light-sleeps, that both calibration readings and the die temperature are plausible, and that no windows overrun (<code>o</code>). If the source needs a change, stop and ask the owner (D12).</span></li>
     <li><span class="box done"></span><span>Capture, flash, run and fit both builds on S3-1.</span></li>
-    <li><span class="box"></span><span>Ask the owner to connect S3-2, without its battery. Capture, flash, run and fit both builds.</span></li>
-    <li><span class="box"></span><span>Checks: as in P1 for all four runs. Fill in the run table.</span></li>
+    <li><span class="box done"></span><span>Ask the owner to connect S3-2, without its battery. Capture, flash, run and fit both builds.</span></li>
+    <li><span class="box done"></span><span>Checks: as in P1 for all four runs. Fill in the run table.</span></li>
   </ol>
 
   <h2>10. P8 &mdash; ESP32-S3 results and comment <span class="pill sm open">stop</span></h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">Open</span> <span class="tag">not started</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-27; draft ready, waits for the owner</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P5, P7</span></div>
   </div>
   <ol class="tasks">
-    <li><span class="box"></span><span>Add the ESP32-S3 results to the ticket. The workload is the same as on the C6, but the chip, the board and the core count differ: say so next to any comparison.</span></li>
-    <li><span class="box"></span><span>Draft the comment as <code>fw-0008_note_19248_s3_comment.md</code>, with the configuration used.</span></li>
-    <li><span class="box"></span><span>Update <code>tools/rtc_slow_cal_repro/README.md</code> for the ESP32-S3 and the flashing script.</span></li>
+    <li><span class="box done"></span><span>Add the ESP32-S3 results to the ticket. The workload is the same as on the C6, but the chip, the board and the core count differ: say so next to any comparison.</span></li>
+    <li><span class="box done"></span><span>Draft the comment as <code>fw-0008_note_19248_s3_comment.md</code>, with the configuration used.</span></li>
+    <li><span class="box done"></span><span>Update <code>tools/rtc_slow_cal_repro/README.md</code> for the ESP32-S3 and the flashing script.</span></li>
     <li><span class="box"></span><span>Stop for the owner: review and post the comment, then close the ticket.</span></li>
   </ol>
 
   <h2>11. Verification</h2>
   <ul class="checks">
-    <li><span class="box"></span><span>Every number in the ticket and the comments can be reproduced with <code>clock_drift.py</code> from a named log.</span></li>
-    <li><span class="box"></span><span>Stock and fix builds of a pair differ only in <code>CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_AFTER_WAKEUP</code>.</span></li>
-    <li><span class="box"></span><span>All 12 runs cover minutes 10&ndash;120 with no reset inside.</span></li>
+    <li><span class="box done"></span><span>Every number in the ticket and the comments can be reproduced with <code>clock_drift.py</code> from a named log.</span></li>
+    <li><span class="box done"></span><span>Stock and fix builds of a pair differ only in <code>CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_AFTER_WAKEUP</code>.</span></li>
+    <li><span class="box done"></span><span>All 12 runs cover minutes 10&ndash;120 with no reset inside.</span></li>
   </ul>
 
   <h3>Explicitly not in this change</h3>
@@ -330,6 +330,13 @@
       the measured value, and stock +669.7 ppm. Minutes 10&ndash;74 and 74&ndash;120 give +304.9 and +275.1 ppm. RTC_SLOW is 137.2 kHz
       (S3-1: 136.2). The die was about 3 &deg;C cooler than on S3-1. Log: <code>logs/2026-12-26__fw8_s3-2__uart.log</code>. The script
       waits to flash run 12 (stock).</div>
+    <div><div class="when">2026-12-27</div>P7 done. Run 12 (S3-2, stock) flashed at 02:38:27 UTC, booted at 02:38:36: 130 min, no unexpected reset, no missing
+      lines, no window overrun. Over minutes 10&ndash;120, 5669 lines: measured +650.9 ppm, so the fix (run 11) removes 347 ppm or 53 %.
+      Replayed stock +638.3 ppm, 12.6 ppm below the measured value, and fix +296.0 ppm. Minutes 10&ndash;74 and 74&ndash;120 give +639.5
+      and +659.6 ppm. RTC_SLOW is 137.3 kHz. The run came about 8 h after run 11, with a mean die temperature 0.5 &deg;C lower.</div>
+    <div><div class="when">2026-12-27</div>P8 started: results in section 9 of the ticket, comment drafted in <code>fw-0008_note_19248_s3_comment.md</code>, README
+      updated. The version of <code>clock_drift.py</code> linked in the issue (<code>4f5c67c</code>) gives the same four measured values.
+      The two logs to attach are in <code>logs/issue_19248_attachments/</code>; no MAC addresses or local paths found in them.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,

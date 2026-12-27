@@ -39,8 +39,9 @@ The fields of the `C` line are described at the top of `main/rtc_slow_cal_repro.
 
 ## Run it
 
-Connect a USB-UART adapter to UART0 (on the Seeed XIAO ESP32C6: TX = D6 / GPIO16, plus GND). Don't
-use USB-Serial-JTAG for the capture: it drops out in light sleep.
+Connect a USB-UART adapter to UART0 (on the Seeed XIAO ESP32C6: TX = D6 / GPIO16, plus GND; on an
+ESP32-S3: TX = GPIO43, RX = GPIO44). Don't use USB-Serial-JTAG for the capture: it drops out in
+light sleep.
 
 ```sh
 idf.py -B build build flash          # while the app light-sleeps, enter download mode by hand: hold BOOT, tap RESET
@@ -58,6 +59,16 @@ works too).
 `sweep.sh` builds the firmware with `CONFIG_PM_LIGHTSLEEP_RTC_OSC_CAL_AFTER_WAKEUP` on (`fix`) and
 off (`stock`), flashes them, and runs the capture detached; see the comment at its top. Numeric values
 build one firmware per `..._MIN_SLP_MS` value, for an ESP-IDF revision that still has that sub-option.
+
+For the ESP32-S3, set `TARGET=esp32s3`. `sweep.sh` then uses `sdkconfig.defaults.esp32s3`, which has the
+same test options and leaves the rest, both cores included, at the ESP32-S3 defaults.
+
+`flash_when_awake.py <build dir>` flashes a board that is already light-sleeping: it waits until the board
+shows up on USB-Serial-JTAG, or until you put it in download mode with the buttons. Add
+`--chip ESP32-S3` for that chip.
+
+If the adapter's RTS line is wired to the board's reset pin, opening the port can restart the board. Start
+the capture before a run and don't reopen the port until it ends.
 
 ## Options (`idf.py menuconfig` → RTC_SLOW calibration reproducer)
 
