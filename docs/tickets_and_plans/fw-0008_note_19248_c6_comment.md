@@ -36,7 +36,7 @@ The differences, 1.0 and 5.6 ppm, are smaller than the variation within a single
 
 ### How precise these numbers are
 
-- **The error varies within a run.** Minutes 10–74 and 74–120 of the same run differ by up to 41 ppm (C6-2, stock: +736 and +776 ppm). It happens with both builds, and I don't know the cause. The fit's own standard error, 0.2 ppm or less, does not include it.
+- **The error varies within a run.** Minutes 10–74 and 74–120 of the same run differ by up to 41 ppm in the new runs (C6-2, stock: +736 and +776 ppm), and by 69 ppm in October's stock run (+756 and +687 ppm). It happens with both builds, and I don't know the cause. The fit's own standard error, 0.2 ppm or less, does not include it.
 - **Recalculation from the same sleeps agrees.** The app logs a calibration before and after every sleep, so both policies can be recalculated from one run. In each of the eight new runs, the fix comes out 372–468 ppm lower than stock. For the policy that was really running, the recalculated error is 7–23 ppm away from the measured one. In October it was 3–16 ppm.
 
 ### Logs

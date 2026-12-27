@@ -16,7 +16,7 @@
     new firmware. The ESP32-S3 work starts after the ESP32-C6 runs (D17, D18).</p>
 
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-24; P1 and P2 done, P3 in progress; no open questions</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-27; P1&ndash;P4, P6 and P7 done; P5 and P8 wait for the owner; no open questions</span></span></div>
     <div class="field"><span class="k">Type</span><span class="v">Measurement plan</span></div>
     <div class="field"><span class="k">Ticket</span><span class="v"><a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a></span></div>
     <div class="field"><span class="k">Author</span><span class="v">Claude</span></div>
@@ -108,7 +108,7 @@
 
   <h2>6. P4 &mdash; C6-2 and C6-3</h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Done</span> <span class="tag">2026-12-25; runs 5&ndash;8 verified on hardware</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Done</span> <span class="tag">2026-12-25; <code>8d4b08d</code>; runs 5&ndash;8 verified on hardware</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P3 <span class="tag">one bench</span></span></div>
   </div>
   <p>Runs 5&ndash;8 on <code>ad3eb0a3aa</code>, same procedure. C6-2 starts with stock and C6-3 with fix.</p>
@@ -153,7 +153,7 @@
 
   <h2>9. P7 &mdash; S3-1 and S3-2</h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Done</span> <span class="tag">2026-12-27; runs 9&ndash;12 measured on hardware</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Done</span> <span class="tag">2026-12-27; <code>908486a</code>; runs 9&ndash;12 measured on hardware</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P4, P6 <span class="tag">P4 for the bench</span></span></div>
   </div>
   <p>Runs 9&ndash;12, after a short bench check. S3-1 starts with stock and S3-2 with fix.</p>
@@ -337,6 +337,11 @@
     <div><div class="when">2026-12-27</div>P8 started: results in section 9 of the ticket, comment drafted in <code>fw-0008_note_19248_s3_comment.md</code>, README
       updated. The version of <code>clock_drift.py</code> linked in the issue (<code>4f5c67c</code>) gives the same four measured values.
       The two logs to attach are in <code>logs/issue_19248_attachments/</code>; no MAC addresses or local paths found in them.</div>
+    <div><div class="when">2026-12-27</div>Code review of the branch (standards and spec). All results were refitted from the logs and match. Fixed: October's stock run
+      varies by 69 ppm between minutes 10&ndash;74 and 74&ndash;120, more than the 41 ppm given in the ESP32-C6 draft and the ticket, so both
+      now say it; this plan's status line; missing commits; the Python version of <code>clock_drift.py</code> in <code>ruff.toml</code>; and the
+      README now says how the ESP32-S3 boards were flashed. That was done with a temporary script around esptool, which is not in the repo;
+      <code>flash_when_awake.py</code> has not been run on an ESP32-S3.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,
