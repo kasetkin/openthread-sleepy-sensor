@@ -16,7 +16,7 @@
     new firmware. The ESP32-S3 work starts after the ESP32-C6 runs (D17, D18).</p>
 
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-27; P1&ndash;P4, P6 and P7 done; P5 and P8 wait for the owner; no open questions</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-28; P1&ndash;P8 done; waits for the owner to close the ticket; no open questions</span></span></div>
     <div class="field"><span class="k">Type</span><span class="v">Measurement plan</span></div>
     <div class="field"><span class="k">Ticket</span><span class="v"><a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a></span></div>
     <div class="field"><span class="k">Author</span><span class="v">Claude</span></div>
@@ -120,13 +120,13 @@
 
   <h2>7. P5 &mdash; ESP32-C6 results and comment <span class="pill sm open">stop</span></h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-25; draft ready; waits for the owner</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Done</span> <span class="tag">2026-12-28; <a href="https://github.com/espressif/esp-idf/issues/19248#issuecomment-8142664559">comment posted</a> by the owner</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P4</span></div>
   </div>
   <ol class="tasks">
     <li><span class="box done"></span><span>Add a results section to the ticket: all ESP32-C6 runs next to October's, over the same window.</span></li>
     <li><span class="box done"></span><span>Draft the comment as <code>fw-0008_note_19248_c6_comment.md</code>: setup, both ESP-IDF versions, a result table with every board, and what differs from October. Bad results are included. No MAC addresses or private data.</span></li>
-    <li><span class="box"></span><span>Stop for the owner: review the draft, and post it to issue #19248 with the logs.</span></li>
+    <li><span class="box done"></span><span>Stop for the owner: review the draft, and post it to issue #19248 with the logs.</span></li>
   </ol>
 
   <h2>8. P6 &mdash; ESP32-S3 configuration and builds</h2>
@@ -167,14 +167,14 @@
 
   <h2>10. P8 &mdash; ESP32-S3 results and comment <span class="pill sm open">stop</span></h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill open">In progress</span> <span class="tag">2026-12-27; draft ready, waits for the owner</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Done</span> <span class="tag">2026-12-28; <a href="https://github.com/espressif/esp-idf/issues/19248#issuecomment-8142664559">comment posted</a> by the owner</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P5, P7</span></div>
   </div>
   <ol class="tasks">
     <li><span class="box done"></span><span>Add the ESP32-S3 results to the ticket. The workload is the same as on the C6, but the chip, the board and the core count differ: say so next to any comparison.</span></li>
     <li><span class="box done"></span><span>Draft the comment as <code>fw-0008_note_19248_s3_comment.md</code>, with the configuration used.</span></li>
     <li><span class="box done"></span><span>Update <code>tools/rtc_slow_cal_repro/README.md</code> for the ESP32-S3 and the flashing script.</span></li>
-    <li><span class="box"></span><span>Stop for the owner: review and post the comment, then close the ticket.</span></li>
+    <li><span class="box done"></span><span>Stop for the owner: review and post the comment, then close the ticket.</span></li>
   </ol>
 
   <h2>11. Verification</h2>
@@ -342,6 +342,10 @@
       now say it; this plan's status line; missing commits; the Python version of <code>clock_drift.py</code> in <code>ruff.toml</code>; and the
       README now says how the ESP32-S3 boards were flashed. That was done with a temporary script around esptool, which is not in the repo;
       <code>flash_when_awake.py</code> has not been run on an ESP32-S3.</div>
+    <div><div class="when">2026-12-28</div>P5 and P8 done: the owner posted <a href="https://github.com/espressif/esp-idf/issues/19248#issuecomment-8142664559">one comment</a> with the ESP32-C6 and ESP32-S3 results, shorter than the two drafts, and
+      the logs of ten runs. The two C6-1 runs on <code>c67e414a1c</code> were left out; the attached C6-1 log is the four-run log cut after run 2.
+      The five attached files are identical to ours, and the version of <code>clock_drift.py</code> linked in the issue gives all ten posted values
+      from them.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,
