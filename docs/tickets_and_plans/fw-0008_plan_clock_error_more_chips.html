@@ -120,7 +120,7 @@
 
   <h2>7. P5 &mdash; ESP32-C6 results and comment <span class="pill sm open">stop</span></h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Done</span> <span class="tag">2026-12-28; <a href="https://github.com/espressif/esp-idf/issues/19248#issuecomment-8142664559">comment posted</a> by the owner</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Done</span> <span class="tag">2026-12-28; <code>8d4b08d</code>; <a href="https://github.com/espressif/esp-idf/issues/19248#issuecomment-8142664559">comment posted</a> by the owner</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P4</span></div>
   </div>
   <ol class="tasks">
@@ -148,7 +148,7 @@
     <li><b>Second core.</b> Either core can start the sleep. The other one is released before the app's exit callback has finished, so in principle a report line can be printed before the counters are updated. Look for <code>k=0</code> followed by <code>k=2</code>. The chip wakes slightly before the tick, so this should be rare.</li>
     <li><b>Short sleeps.</b> ESP-IDF assumes 8.6 ms of wakeup overhead until it has measured the real one. Compare the share of lines with <code>k=0</code> and the sleep share with the ESP32-C6 (91 %).</li>
     <li><b>RTC_SLOW frequency.</b> Nominally 136 kHz; <code>c</code>, <code>e</code> and <code>w</code> should be near 3.86 million (ESP32-C6: 3.2&ndash;3.6 million).</li>
-    <li><b>Flashing.</b> <code>flash_when_awake.py</code> needs <code>--chip ESP32-S3</code>. Its default is the ESP32-C6, and it writes nothing to another chip.</li>
+    <li><b>Flashing.</b> <code>flash_when_awake.py</code> reads the chip from the build and writes nothing to another one (until 2026-12-28 it needed <code>--chip ESP32-S3</code>).</li>
   </ul>
 
   <h2>9. P7 &mdash; S3-1 and S3-2</h2>
@@ -167,7 +167,7 @@
 
   <h2>10. P8 &mdash; ESP32-S3 results and comment <span class="pill sm open">stop</span></h2>
   <div class="fields">
-    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Done</span> <span class="tag">2026-12-28; <a href="https://github.com/espressif/esp-idf/issues/19248#issuecomment-8142664559">comment posted</a> by the owner</span></span></div>
+    <div class="field"><span class="k">Status</span><span class="v"><span class="pill ok">Done</span> <span class="tag">2026-12-28; <code>908486a</code>, <code>96eaa6b</code>; <a href="https://github.com/espressif/esp-idf/issues/19248#issuecomment-8142664559">comment posted</a> by the owner</span></span></div>
     <div class="field"><span class="k">Blocked by</span><span class="v">P5, P7</span></div>
   </div>
   <ol class="tasks">
@@ -349,6 +349,10 @@
     <div><div class="when">2026-12-28</div>The owner edited the posted comment: a result table was added, the example commands work on downloaded logs, and the script
       link now points to <code>7e77387</code>. The first link, <code>4f5c67c</code>, needs Python 3.12; <code>7e77387</code> fits the logs on 3.10 to
       3.12. The test app is the same in both. The owner closed the ticket.</div>
+    <div><div class="when">2026-12-28</div>Second code review, after closing: the results were refitted again and match. Fixed: <code>sweep.sh</code> no longer promises that
+      <code>BEFORE=default-reset</code> needs no buttons, because run 1 needed a RESET tap after it; the same correction in
+      <code>flash_when_awake.py</code>, which now also takes the chip from the build instead of <code>--chip</code>; missing commits in the
+      status lines. Tested without a board.</div>
   </div>
 
   <footer>Related: <a href="fw-0008_ticket_clock_error_more_chips.html">FW-8 ticket</a>,

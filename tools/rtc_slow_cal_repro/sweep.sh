@@ -7,7 +7,7 @@
 #                                  commit and that neither the app nor ESP-IDF is dirty
 #   ./sweep.sh flash <v>           flash that build over USB-Serial-JTAG; the board must already
 #                                  be in download mode (hold BOOT, tap RESET); tap RESET after it.
-#                                  A board that keeps USB awake needs no buttons: BEFORE=default-reset
+#                                  A board that keeps USB awake needs no BOOT: BEFORE=default-reset
 #   ./sweep.sh capture <log>       start the UART capture detached, so it survives the shell/session
 #   ./sweep.sh status <log>        is the capture running, last lines, fit per segment (minutes 10-120)
 #   ./sweep.sh stop                stop the capture
@@ -122,6 +122,8 @@ cmd_flash() {
     echo "flashed $v at $(date -u +%FT%TZ)."
     if [ "$BEFORE" = no-reset ]; then
         echo "Tap RESET: after this flash the chip stays in download mode."
+    else
+        echo "Check that the app starts. If the chip is still in download mode, tap RESET."
     fi
 }
 

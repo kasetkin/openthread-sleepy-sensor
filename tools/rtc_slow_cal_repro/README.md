@@ -64,8 +64,8 @@ For the ESP32-S3, set `TARGET=esp32s3`. `sweep.sh` then uses `sdkconfig.defaults
 same test options and leaves the rest, both cores included, at the ESP32-S3 defaults.
 
 `flash_when_awake.py <build dir>` flashes a board that is already light-sleeping: it waits until the board
-shows up on USB-Serial-JTAG, or until you put it in download mode with the buttons. `--chip
-ESP32-S3` selects that chip, but has not been tried on one.
+shows up on USB-Serial-JTAG, or until you put it in download mode with the buttons. It takes
+the chip from the build and writes to no other. It has not been tried on an ESP32-S3.
 
 The two ESP32-S3 boards of FW-8 were flashed over the USB-UART adapter instead, with its RTS line wired to
 the reset pin: hold BOOT while esptool resets the board and connects, and release it before the restart

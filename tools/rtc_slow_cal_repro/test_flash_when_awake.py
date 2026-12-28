@@ -4,9 +4,12 @@
 Run: python3 -m unittest discover -s tools/rtc_slow_cal_repro -p "test_*.py"
 """
 
+import json
+import tempfile
 import unittest
+from pathlib import Path
 
-from flash_when_awake import BoardError, Outcome, flash_when_awake
+from flash_when_awake import BoardError, Outcome, chip_of_build, flash_when_awake
 
 
 class FakeBoard:
@@ -104,6 +107,16 @@ class FlashWhenAwakeTest(unittest.TestCase):
         board = FakeBoard(appears_at=3500.0)
         self.run_script(board)
         self.assertEqual(sum("still waiting" in line for line in self.log), 5)
+
+
+class ChipOfBuildTest(unittest.TestCase):
+    def test_the_chip_comes_from_the_build_by_esptools_name(self):
+        for target, chip in (("esp32c6", "ESP32-C6"), ("esp32s3", "ESP32-S3"), ("esp32", "ESP32")):
+            with self.subTest(target), tempfile.TemporaryDirectory() as folder:
+                build_dir = Path(folder)
+                text = json.dumps({"target": target})
+                (build_dir / "project_description.json").write_text(text)
+                self.assertEqual(chip_of_build(build_dir), chip)
 
 
 if __name__ == "__main__":

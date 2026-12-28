@@ -15,7 +15,7 @@
 
 Light sleep switches USB-Serial-JTAG off, so a board that light-sleeps is on the bus only while it
 is awake, if at all. The script waits for the port with no time limit, resets the chip into download
-mode, checks the chip type, writes the files in the build's flash_args and restarts the chip. A
+mode, checks that it is the chip the build is for, writes the files in the build's flash_args and restarts the chip. A
 failed attempt is logged and repeated. A board already in download mode is flashed at once: hold
 BOOT, tap RESET.
 
@@ -23,14 +23,15 @@ Exit codes: 0 = flashed, and the app started; 2 = another chip, nothing written;
 chip is still in download mode: tap RESET, without BOOT.
 
 Why 3 happens: the USB reset is a core reset, which does not sample the strapping pins again. A chip
-that entered download mode with the buttons can stay there; one that this script reset into
-download mode leaves it.
+that entered download mode with the buttons can stay there. One that esptool had reset into download
+mode over USB stayed there too (ESP32-C6, FW-8 run 1).
 https://docs.espressif.com/projects/esptool/en/latest/esp32c6/esptool/advanced-options.html
 """
 
 import argparse
 import datetime
 import enum
+import json
 import os
 import sys
 import tempfile
@@ -58,6 +59,14 @@ class Outcome(enum.Enum):
     RUNNING = 0
     WRONG_CHIP = 2
     TAP_RESET = 3
+
+
+def chip_of_build(build_dir):
+    """The chip a build is for, by esptool's name: ESP32-C6 for ESP-IDF's esp32c6."""
+    description = json.loads((build_dir / "project_description.json").read_text())
+    family = "esp32"
+    variant = description["target"].removeprefix(family).upper()
+    return f"{family.upper()}-{variant}" if variant else family.upper()
 
 
 def flash_when_awake(board, chip, log, clock, sleep):
@@ -180,14 +189,14 @@ def main():
     )
     parser.add_argument("build_dir", type=Path)
     parser.add_argument("--port", default="/dev/ttyACM0")
-    parser.add_argument("--chip", default="ESP32-C6", help="esptool's name (default: %(default)s)")
     args = parser.parse_args()
     build_dir = args.build_dir.resolve()
     if not (build_dir / "flash_args").is_file():
         parser.error(f"no flash_args in {build_dir}")
-    log_line(f"waiting for {args.port} to flash {build_dir.name}, pid {os.getpid()}")
+    chip = chip_of_build(build_dir)
+    log_line(f"waiting for {args.port} to flash {build_dir.name} ({chip}), pid {os.getpid()}")
     board = EsptoolBoard(args.port, build_dir)
-    outcome = flash_when_awake(board, args.chip, log_line, time.monotonic, time.sleep)
+    outcome = flash_when_awake(board, chip, log_line, time.monotonic, time.sleep)
     return outcome.value
 
 
